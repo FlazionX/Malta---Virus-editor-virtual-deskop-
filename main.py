@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QGridLayout, QSplitter, QListWidget,
     QListWidgetItem, QStackedWidget, QLineEdit, QTextEdit, QComboBox,
     QCheckBox, QSlider, QToolButton, QMenu, QFileDialog, QMessageBox,
-    QStatusBar, QInputDialog
+    QStatusBar, QInputDialog, QSpinBox
 )
 
 APP_NAME = "Malta"
@@ -255,7 +255,8 @@ class MaltaWindow(QMainWindow):
             ("Taskbar & Start", "⊞", "Control simulated taskbar, Start menu and desktop items."),
             ("Audio Studio", "♫", "Import audio and manage simulation sound levels."),
             ("Visual Effects", "✧", "Add visual effects to the contained simulation."),
-            ("Timeline", "▥", "Arrange events in a visual sequence."),
+            ("Timeline", "▥", "Arrange events, tracks and durations in a visual sequence."),
+            ("Learning", "?", "Guided lessons for building safe virtual simulations."),
             ("Virtual Files", "▧", "Manage project-owned virtual files."),
             ("Event Log", "≡", "Review actions performed in the virtual environment."),
             ("Settings", "⚙", "Configure Malta workspace preferences."),
@@ -375,8 +376,45 @@ class MaltaWindow(QMainWindow):
             for effect in ["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification"]:
                 page.body.addWidget(self.button("Add " + effect, lambda e=effect: self.add_event(e)))
         elif name == "Timeline":
-            page.body.addWidget(QLabel("Add tools and events to build a simulation sequence."))
-            page.body.addWidget(self.button("Add timeline marker", lambda: self.add_event("Marker")))
+            page.body.addWidget(QLabel("Build a sequence from tracks. Select an event to edit or move it."))
+            controls = QHBoxLayout()
+            self.timeline_track = QComboBox()
+            self.timeline_track.addItems(["Effects", "Audio", "Messages", "Desktop"])
+            self.timeline_duration = QSpinBox()
+            self.timeline_duration.setRange(1, 3600)
+            self.timeline_duration.setValue(5)
+            self.timeline_duration.setSuffix(" sec")
+            controls.addWidget(QLabel("Track"))
+            controls.addWidget(self.timeline_track)
+            controls.addWidget(QLabel("Duration"))
+            controls.addWidget(self.timeline_duration)
+            page.body.addLayout(controls)
+            actions = QHBoxLayout()
+            actions.addWidget(self.button("Add event", self.add_timeline_event))
+            actions.addWidget(self.button("Remove", self.remove_timeline_event))
+            actions.addWidget(self.button("Move up", lambda: self.move_timeline_event(-1)))
+            actions.addWidget(self.button("Move down", lambda: self.move_timeline_event(1)))
+            page.body.addLayout(actions)
+            page.body.addWidget(QLabel("Tip: import sound in Audio Studio, then add an Audio event here."))
+        elif name == "Learning":
+            self.learning_text = QTextEdit()
+            self.learning_text.setReadOnly(True)
+            self.learning_text.setMinimumHeight(300)
+            lessons = [
+                ("1. Getting started", "Create a project from Dashboard. Malta projects use the .vlp format. Save regularly with File > Save Project."),
+                ("2. Virtual desktop", "Open Virtual Desktop. Launch the sample apps, open Start, and test the taskbar. These controls change only the desktop preview embedded in Malta."),
+                ("3. Mouse and keyboard", "Mouse and Keyboard pages describe the simulated input model. They do not capture global input, block real shortcuts or change Windows settings."),
+                ("4. Messages and windows", "Use Messages to prepare a title, text and style. Preview it in the virtual desktop. Use Windows to create a sample application window."),
+                ("5. Audio Studio", "Import MP3, WAV, OGG or FLAC files. Set the master level and add audio events to the Audio track in Timeline. Imported media remains at its original location."),
+                ("6. Timeline", "Choose a track and duration, then add an event. Select an event to remove it or move it up and down. Track and duration are stored in the event label and saved in the project."),
+                ("7. Visual effects", "Add sample visual events such as glitch, flicker, RGB shift or a fake notification. They are scenario markers, not changes to the real desktop."),
+                ("8. Save and reset", "Save your .vlp project before testing. Emergency Reset restores the embedded desktop. It does not affect the host operating system."),
+                ("Safety boundary", "Malta is a contained visual simulator. It never disables the real Task Manager, Start menu, taskbar, mouse, keyboard or system shortcuts; it does not install persistence or modify system files.")
+            ]
+            for title, body in lessons:
+                self.learning_text.append(title + "\\n" + body + "\\n")
+            page.body.addWidget(self.learning_text)
+            page.body.addWidget(self.button("Open Timeline lesson", lambda: self.select_tool("Timeline")))
         elif name == "Virtual Files":
             page.body.addWidget(QLabel("Virtual files belong to the Malta project and do not change real Windows files."))
             page.body.addWidget(self.button("Create virtual file", self.create_virtual_file))
@@ -427,8 +465,9 @@ class MaltaWindow(QMainWindow):
         top.addWidget(self.button("+ Add event", lambda: self.add_event("New event")))
         layout.addLayout(top)
         self.timeline_list = QListWidget()
-        self.timeline_list.setMaximumHeight(88)
-        self.timeline_list.addItem("No events yet — add a tool or marker.")
+        self.timeline_list.setMinimumHeight(78)
+        self.timeline_list.setSelectionMode(QListWidget.SingleSelection)
+        self.timeline_list.currentRowChanged.connect(self.sync_timeline_controls)
         layout.addWidget(self.timeline_list)
         return panel
 
@@ -470,10 +509,47 @@ class MaltaWindow(QMainWindow):
             self.status.showMessage("Open the virtual desktop first")
 
     def add_event(self, name):
-        if self.timeline_list.count() == 1 and self.timeline_list.item(0).text().startswith("No events"):
-            self.timeline_list.clear()
-        self.timeline_list.addItem("{:02d}   {:02d}:00   {}".format(self.timeline_list.count() + 1, self.timeline_list.count() * 3, name))
+        self.add_timeline_item(name, "Effects", 5)
+
+    def add_timeline_item(self, name, track, duration):
+        index = self.timeline_list.count()
+        item = QListWidgetItem("{:02d}  |  {:02d}:00  |  {:<9} | {:>3}s | {}".format(
+            index + 1, index * 3, track, duration, name))
+        item.setData(Qt.UserRole, {"name": name, "track": track, "duration": duration})
+        self.timeline_list.addItem(item)
+        self.timeline_list.setCurrentItem(item)
         self.log("Timeline event added: " + name)
+
+    def add_timeline_event(self):
+        name, ok = QInputDialog.getText(self, "Add timeline event", "Event name:", text="New event")
+        if not ok or not name.strip():
+            return
+        self.add_timeline_item(name.strip(), self.timeline_track.currentText(), self.timeline_duration.value())
+
+    def sync_timeline_controls(self, row):
+        if row < 0 or not hasattr(self, "timeline_track"):
+            return
+        item = self.timeline_list.item(row)
+        data = item.data(Qt.UserRole) or {}
+        self.timeline_track.setCurrentText(data.get("track", "Effects"))
+        self.timeline_duration.setValue(int(data.get("duration", 5)))
+
+    def remove_timeline_event(self):
+        row = self.timeline_list.currentRow()
+        if row < 0:
+            return
+        item = self.timeline_list.takeItem(row)
+        self.log("Timeline event removed: " + item.text())
+
+    def move_timeline_event(self, offset):
+        row = self.timeline_list.currentRow()
+        target = row + offset
+        if row < 0 or target < 0 or target >= self.timeline_list.count():
+            return
+        item = self.timeline_list.takeItem(row)
+        self.timeline_list.insertItem(target, item)
+        self.timeline_list.setCurrentRow(target)
+        self.log("Timeline event reordered")
 
     def preview_message(self):
         title = self.msg_title.text().strip() or "Malta message"
@@ -540,7 +616,9 @@ class MaltaWindow(QMainWindow):
             "app": APP_NAME,
             "version": APP_VERSION,
             "project": self.project_name,
-            "timeline": [self.timeline_list.item(i).text() for i in range(self.timeline_list.count())],
+            "timeline": [{"text": self.timeline_list.item(i).text(),
+                          "data": self.timeline_list.item(i).data(Qt.UserRole) or {}}
+                         for i in range(self.timeline_list.count())],
             "events": self.event_log,
         }
         try:
@@ -562,7 +640,12 @@ class MaltaWindow(QMainWindow):
             self.project_label.setText(self.project_name)
             self.timeline_list.clear()
             for entry in data.get("timeline", []):
-                self.timeline_list.addItem(entry)
+                if isinstance(entry, dict):
+                    item = QListWidgetItem(entry.get("text", "Timeline event"))
+                    item.setData(Qt.UserRole, entry.get("data", {}))
+                    self.timeline_list.addItem(item)
+                else:
+                    self.timeline_list.addItem(str(entry))
             self.event_log = data.get("events", [])
             self.status.showMessage("Project opened: " + path)
         except (OSError, ValueError) as exc:
