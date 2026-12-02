@@ -1,7 +1,8 @@
 import sys
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtGui import QAction, QFont
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
@@ -270,13 +271,13 @@ class MaltaWindow(QMainWindow):
         self.pages = {}
         tools = [
             ("Dashboard", "⌂", "Workspace overview and recent project activity."),
-            ("Virtual Desktop", "▣", "Interactive Windows-like desktop contained inside Malta."),
+            ("Процесс", "▣", "Изолированное виртуальное окружение внутри Malta."),
             ("Messages", "▤", "Design simulated messages and dialog windows."),
             ("Windows", "▢", "Create and preview virtual application windows."),
             ("Mouse", "↖", "Configure mouse behaviour inside the virtual desktop."),
             ("Keyboard", "⌨", "Configure virtual keys and shortcut behaviour."),
             ("Taskbar & Start", "⊞", "Control simulated taskbar, Start menu and desktop items."),
-            ("Audio Studio", "♫", "Import audio and manage simulation sound levels."),
+            ("Audio", "♫", "Импорт и воспроизведение собственных аудиодорожек."),
             ("Visual Effects", "✧", "Add visual effects to the contained simulation."),
             ("Timeline", "▥", "Arrange events, tracks and durations in a visual sequence."),
             ("Learning", "?", "Guided lessons for building safe virtual simulations."),
@@ -334,10 +335,10 @@ class MaltaWindow(QMainWindow):
         if name == "Dashboard":
             page.body.addWidget(QLabel("Welcome to Malta"))
             page.body.addWidget(QLabel("Choose a tool on the left or open the virtual desktop to begin."))
-            page.body.addWidget(self.button("Open Virtual Desktop", lambda: self.select_tool("Virtual Desktop")))
+            page.body.addWidget(self.button("Open Virtual Desktop", lambda: self.select_tool("Процесс")))
             page.body.addWidget(self.button("Create project", lambda: self.project_action("New Project")))
             page.body.addWidget(QLabel("All simulated system controls are contained inside Malta."))
-        elif name == "Virtual Desktop":
+        elif name == "Процесс":
             self.desktop = VirtualDesktop()
             page.body.addWidget(self.desktop, 1)
             row = QHBoxLayout()
@@ -383,18 +384,51 @@ class MaltaWindow(QMainWindow):
                 cb.stateChanged.connect(lambda state, n=label: self.toggle_virtual_component(n, bool(state)))
                 page.body.addWidget(cb)
             page.body.addWidget(QLabel("Changes apply only to the embedded virtual desktop."))
-        elif name == "Audio Studio":
+        elif name == "Audio":
             self.audio_list = QListWidget()
-            self.audio_list.addItem("No audio imported")
+            self.audio_list.setMinimumHeight(150)
+            self.audio_list.currentRowChanged.connect(self.select_audio_track)
+            page.body.addWidget(QLabel("Аудиодорожки"))
             page.body.addWidget(self.audio_list)
-            page.body.addWidget(self.button("Import audio files", self.import_audio))
-            page.body.addWidget(QLabel("Master volume"))
+            actions = QHBoxLayout()
+            actions.addWidget(self.button("Добавить файлы", self.import_audio))
+            actions.addWidget(self.button("Удалить дорожку", self.remove_audio_track))
+            page.body.addLayout(actions)
+            transport = QHBoxLayout()
+            transport.addWidget(self.button("▶ Воспроизвести", self.play_audio))
+            transport.addWidget(self.button("Ⅱ Пауза", self.pause_audio))
+            transport.addWidget(self.button("■ Стоп", self.stop_audio))
+            page.body.addLayout(transport)
+            page.body.addWidget(QLabel("Позиция"))
+            self.audio_position = QSlider(Qt.Horizontal)
+            self.audio_position.setRange(0, 0)
+            self.audio_position.sliderMoved.connect(self.seek_audio)
+            page.body.addWidget(self.audio_position)
+            self.audio_time = QLabel("00:00 / 00:00")
+            page.body.addWidget(self.audio_time)
+            page.body.addWidget(QLabel("Громкость"))
             self.volume = QSlider(Qt.Horizontal)
             self.volume.setRange(0, 100)
             self.volume.setValue(80)
-            self.volume.valueChanged.connect(lambda v: self.log("Master audio level: " + str(v) + "%"))
+            self.volume.valueChanged.connect(self.set_audio_volume)
             page.body.addWidget(self.volume)
-            page.body.addWidget(QLabel("Multitrack playback, waveform editing and voice recording are planned for the next milestone."))
+            page.body.addWidget(QLabel("Скорость и тон"))
+            self.speed = QSlider(Qt.Horizontal)
+            self.speed.setRange(50, 200)
+            self.speed.setValue(100)
+            self.speed.valueChanged.connect(self.set_audio_speed)
+            page.body.addWidget(self.speed)
+            self.speed_label = QLabel("Скорость: 1.00× | Тон меняется вместе со скоростью")
+            page.body.addWidget(self.speed_label)
+            self.audio_output = QAudioOutput(self)
+            self.audio_output.setVolume(0.8)
+            self.audio_player = QMediaPlayer(self)
+            self.audio_player.setAudioOutput(self.audio_output)
+            self.audio_player.positionChanged.connect(self.update_audio_position)
+            self.audio_player.durationChanged.connect(self.update_audio_duration)
+            self.audio_player.errorOccurred.connect(lambda *args: self.status.showMessage("Ошибка воспроизведения аудио"))
+            self.audio_paths = []
+
         elif name == "Visual Effects":
             for effect in ["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification"]:
                 page.body.addWidget(self.button("Add " + effect, lambda e=effect: self.add_event(e)))
@@ -429,7 +463,7 @@ class MaltaWindow(QMainWindow):
                 ("2. Virtual desktop", "Open Virtual Desktop. Launch the sample apps, open Start, and test the taskbar. These controls change only the desktop preview embedded in Malta."),
                 ("3. Mouse and keyboard", "Mouse and Keyboard pages describe the simulated input model. They do not capture global input, block real shortcuts or change Windows settings."),
                 ("4. Messages and windows", "Use Messages to prepare a title, text and style. Preview it in the virtual desktop. Use Windows to create a sample application window."),
-                ("5. Audio Studio", "Import MP3, WAV, OGG or FLAC files. Set the master level and add audio events to the Audio track in Timeline. Imported media remains at its original location."),
+                ("5. Audio Studio", "Добавляйте собственные аудиофайлы, выбирайте дорожку, меняйте громкость и скорость. Высота тона следует за скоростью. Imported media remains at its original location."),
                 ("6. Timeline", "Choose a track and duration, then add an event. Select an event to remove it or move it up and down. Track and duration are stored in the event label and saved in the project."),
                 ("7. Visual effects", "Add sample visual events such as glitch, flicker, RGB shift or a fake notification. They are scenario markers, not changes to the real desktop."),
                 ("8. Save and reset", "Save your .vlp project before testing. Emergency Reset restores the embedded desktop. It does not affect the host operating system."),
@@ -447,10 +481,15 @@ class MaltaWindow(QMainWindow):
             page.body.addWidget(self.event_list)
             page.body.addWidget(self.button("Clear event log", self.clear_log))
         elif name == "Settings":
-            page.body.addWidget(QLabel("Application frame: custom Malta title bar"))
-            page.body.addWidget(QLabel("Theme: classic light Windows desktop style"))
-            page.body.addWidget(QLabel("Virtual desktop: contained mode"))
-            page.body.addWidget(self.button("Reset virtual desktop", self.reset_desktop))
+            page.body.addWidget(QLabel("Язык интерфейса"))
+            self.language_select = QComboBox()
+            self.language_select.addItems(["Русский", "English"])
+            self.language_select.currentTextChanged.connect(self.change_language)
+            page.body.addWidget(self.language_select)
+            page.body.addWidget(QLabel("Рамка окна: собственная рамка Malta"))
+            page.body.addWidget(QLabel("Тема: классический светлый стиль"))
+            page.body.addWidget(QLabel("Виртуальная среда: изолированный режим"))
+            page.body.addWidget(self.button("Сбросить процесс", self.reset_desktop))
 
     def build_properties(self):
         panel = QFrame()
@@ -600,14 +639,95 @@ class MaltaWindow(QMainWindow):
         self.log("Virtual message previewed: " + title)
 
     def import_audio(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Import audio", "", "Audio files (*.mp3 *.wav *.ogg *.flac)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Добавить аудиофайлы", "", "Аудио (*.mp3 *.wav *.ogg *.flac)")
         if not paths:
             return
-        if self.audio_list.count() == 1 and self.audio_list.item(0).text() == "No audio imported":
-            self.audio_list.clear()
         for path in paths:
-            self.audio_list.addItem(path.replace("\\", "/").split("/")[-1])
-            self.add_event("Audio: " + path.replace("\\", "/").split("/")[-1])
+            item = QListWidgetItem(path.replace("\\\\", "/").split("/")[-1])
+            item.setData(Qt.UserRole, path)
+            self.audio_list.addItem(item)
+            self.add_timeline_item("Audio: " + item.text(), "Audio", 10)
+        if self.audio_list.count():
+            self.audio_list.setCurrentRow(self.audio_list.count() - 1)
+
+    def select_audio_track(self, row):
+        if row < 0 or not hasattr(self, "audio_player"):
+            return
+        path = self.audio_list.item(row).data(Qt.UserRole)
+        if path:
+            self.audio_player.stop()
+            self.audio_player.setSource(QUrl.fromLocalFile(path))
+            self.audio_position.setValue(0)
+            self.audio_time.setText("00:00 / 00:00")
+
+    def play_audio(self):
+        if self.audio_list.currentRow() < 0 and self.audio_list.count():
+            self.audio_list.setCurrentRow(0)
+        if self.audio_list.currentRow() < 0:
+            self.status.showMessage("Сначала добавьте аудиофайл")
+            return
+        self.audio_player.play()
+
+    def pause_audio(self):
+        self.audio_player.pause()
+
+    def stop_audio(self):
+        self.audio_player.stop()
+        self.audio_position.setValue(0)
+
+    def remove_audio_track(self):
+        row = self.audio_list.currentRow()
+        if row < 0:
+            return
+        self.audio_player.stop()
+        self.audio_list.takeItem(row)
+        if self.audio_list.count():
+            self.audio_list.setCurrentRow(min(row, self.audio_list.count() - 1))
+        else:
+            self.audio_player.setSource(QUrl())
+
+    def set_audio_volume(self, value):
+        if hasattr(self, "audio_output"):
+            self.audio_output.setVolume(value / 100.0)
+
+    def set_audio_speed(self, value):
+        rate = value / 100.0
+        if hasattr(self, "audio_player"):
+            self.audio_player.setPlaybackRate(rate)
+        if hasattr(self, "speed_label"):
+            self.speed_label.setText("Скорость: {:.2f}× | Тон меняется вместе со скоростью".format(rate))
+
+    def seek_audio(self, position):
+        self.audio_player.setPosition(position)
+
+    def update_audio_position(self, position):
+        if not self.audio_position.isSliderDown():
+            self.audio_position.setValue(position)
+        self.audio_time.setText("{} / {}".format(self.format_time(position), self.format_time(self.audio_player.duration())))
+
+    def update_audio_duration(self, duration):
+        self.audio_position.setRange(0, max(0, duration))
+        self.audio_time.setText("{} / {}".format(self.format_time(self.audio_player.position()), self.format_time(duration)))
+
+    @staticmethod
+    def format_time(milliseconds):
+        seconds = max(0, int(milliseconds / 1000))
+        return "{:02d}:{:02d}".format(seconds // 60, seconds % 60)
+
+    def change_language(self, language):
+        russian = language == "Русский"
+        ru = ["Главная", "Процесс", "Сообщения", "Окна", "Мышь", "Клавиатура",
+              "Панель задач и Пуск", "Audio", "Визуальные эффекты", "Таймлайн",
+              "Обучение", "Файлы проекта", "Журнал событий", "Настройки"]
+        en = ["Dashboard", "Процесс", "Messages", "Windows", "Mouse", "Keyboard",
+              "Taskbar & Start", "Audio", "Visual Effects", "Timeline",
+              "Learning", "Virtual Files", "Event Log", "Settings"]
+        for index, label in enumerate(ru if russian else en):
+            if index < self.nav.count():
+                glyph = self.nav.item(index).text().split("   ", 1)[0]
+                self.nav.item(index).setText(glyph + "   " + label)
+        self.setWindowTitle("Malta — визуальный симулятор" if russian else "Malta")
+        self.status.showMessage("Язык интерфейса: Русский" if russian else "Interface language: English")
 
     def create_virtual_file(self):
         name, ok = QInputDialog.getText(self, "New virtual file", "File name:")
