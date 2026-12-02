@@ -1317,6 +1317,9 @@ class MaltaWindow(QMainWindow):
         item = self.virtual_file_list.takeItem(row)
         self.log("Удалён виртуальный файл: " + item.text())
 
+    def project_action(self, action):
+        self.menu_action(action)
+
     def clear_log(self):
         self.event_log.clear()
         if hasattr(self, "event_list"):
