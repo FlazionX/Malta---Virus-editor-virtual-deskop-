@@ -1321,29 +1321,9 @@ class MaltaWindow(QMainWindow):
         elif action == "New Project":
             name, ok = QInputDialog.getText(self, "New project", "Project name:", text="Untitled project")
             if ok and name.strip():
-                self.project_name = name.strip()
-                self.project_label.setText(self.project_name)
-                self.timeline_list.clear()
                 self._push_timeline_undo()
-                self.status.showMessage("Created project: " + self.project_name)
-        elif action == "Save Project":
-            self.save_project()
-        elif action == "Open Project":
-            self.open_project()
-        return
-        if action == "Exit":
-            self.close()
-        elif action == "About Malta":
-            QMessageBox.about(self, "About Malta", "Malta Visual Simulation Studio\nVersion " + APP_VERSION)
-        elif action == "Open Virtual Desktop":
-            self.select_tool("Virtual Desktop")
-        elif action == "Emergency Reset":
-            self.reset_desktop()
-        elif action == "Clear Event Log":
-            self.clear_log()
-        elif action == "New Project":
-            name, ok = QInputDialog.getText(self, "New project", "Project name:", text="Untitled project")
-            if ok and name.strip():
+                self.timeline_list.clear()
+                self._clear_audio_tracks()
                 self.project_name = name.strip()
                 self.project_label.setText(self.project_name)
                 self.status.showMessage("Created project: " + self.project_name)
@@ -1417,6 +1397,8 @@ class MaltaWindow(QMainWindow):
             self._refresh_audio_labels()
             self._apply_audio_mix()
             self.refresh_timeline_labels()
+            self.timeline_undo_stack = [self._timeline_snapshot()]
+            self.timeline_redo_stack.clear()
             self.status.showMessage("Project opened: " + path)
         except (OSError, ValueError) as exc:
             QMessageBox.critical(self, "Open error", str(exc))
