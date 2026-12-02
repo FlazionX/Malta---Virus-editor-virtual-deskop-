@@ -751,6 +751,7 @@ class MaltaWindow(QMainWindow):
             return
         self.timeline_playing = True
         if self.timeline_remaining_ms > 0:
+            self.play_audio()
             self.timeline_timer.start(self.timeline_remaining_ms)
             self.timeline_play_status.setText("Сценарий продолжается")
             return
@@ -761,6 +762,7 @@ class MaltaWindow(QMainWindow):
         self._run_timeline_event(row)
 
     def pause_timeline(self):
+        self.pause_audio()
         if self.timeline_timer.isActive():
             self.timeline_remaining_ms = max(0, self.timeline_timer.remainingTime())
             self.timeline_timer.stop()
@@ -772,6 +774,8 @@ class MaltaWindow(QMainWindow):
         self.timeline_timer.stop()
         self.timeline_playing = False
         self.timeline_remaining_ms = 0
+        if getattr(self, "audio_tracks", None):
+            self.stop_audio()
         if self.desktop:
             self.desktop.stop_effect_preview()
         if hasattr(self, "timeline_play_status"):
