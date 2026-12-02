@@ -977,10 +977,15 @@ class MaltaWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Добавить аудиофайлы", "",
             "Аудио (*.mp3 *.wav *.ogg *.flac *.m4a *.aac *.wma)")
-        if not paths:
-            return
+        if paths:
+            self._add_audio_paths(paths, add_timeline=True)
+
+    def _add_audio_paths(self, paths, volumes=None, muted=None, add_timeline=False):
         added = 0
         for path in paths:
+            if not os.path.isfile(path):
+                self.log("Аудиофайл не найден: " + path)
+                continue
             name = os.path.basename(path)
             output = QAudioOutput(self)
             player = QMediaPlayer(self)
@@ -1001,14 +1006,34 @@ class MaltaWindow(QMainWindow):
             self.audio_tracks.append({
                 "name": name, "path": path, "player": player, "output": output
             })
-            self.audio_track_volumes.append(100)
-            self.audio_track_muted.append(False)
+            index = len(self.audio_tracks) - 1
+            self.audio_track_volumes.append(
+                int(volumes[index]) if volumes and index < len(volumes) else 100)
+            self.audio_track_muted.append(
+                bool(muted[index]) if muted and index < len(muted) else False)
+            if add_timeline:
+                self.add_timeline_item("Audio: " + name, "Audio", 10)
             added += 1
         self._refresh_audio_labels()
         if self.audio_tracks:
-            self.audio_list.setCurrentRow(len(self.audio_tracks) - added)
+            self.audio_list.setCurrentRow(max(0, len(self.audio_tracks) - added))
         self._apply_audio_mix()
-        self.log("Добавлено аудиодорожек: {}".format(added))
+        if added:
+            self.log("Добавлено аудиодорожек: {}".format(added))
+
+    def _clear_audio_tracks(self):
+        for track in self.audio_tracks:
+            track["player"].stop()
+            track["player"].deleteLater()
+            track["output"].deleteLater()
+        self.audio_tracks.clear()
+        self.audio_track_volumes.clear()
+        self.audio_track_muted.clear()
+        self.audio_solo_index = -1
+        self.audio_list.clear()
+        self.audio_player = None
+        self.audio_output = None
+        self._sync_audio_track_controls()
 
     def _handle_audio_status(self, player, media_status):
         if media_status == QMediaPlayer.EndOfMedia and self.audio_loop.isChecked():
@@ -1221,6 +1246,15 @@ class MaltaWindow(QMainWindow):
                           "data": self.timeline_list.item(i).data(Qt.UserRole) or {}}
                          for i in range(self.timeline_list.count())],
             "events": self.event_log,
+            "audio": {
+                "tracks": [{"path": track["path"], "volume": self.audio_track_volumes[i],
+                            "muted": self.audio_track_muted[i]}
+                           for i, track in enumerate(self.audio_tracks)],
+                "solo": self.audio_solo_index,
+                "master_volume": self.master_volume.value(),
+                "speed": self.speed.value(),
+                "loop": self.audio_loop.isChecked(),
+            },
         }
         try:
             with open(path, "w", encoding="utf-8") as file:
@@ -1248,6 +1282,21 @@ class MaltaWindow(QMainWindow):
                 else:
                     self.timeline_list.addItem(str(entry))
             self.event_log = data.get("events", [])
+            audio_data = data.get("audio", {})
+            self._clear_audio_tracks()
+            saved_tracks = audio_data.get("tracks", [])
+            paths = [entry.get("path", "") for entry in saved_tracks if isinstance(entry, dict)]
+            volumes = [entry.get("volume", 100) for entry in saved_tracks if isinstance(entry, dict)]
+            muted = [entry.get("muted", False) for entry in saved_tracks if isinstance(entry, dict)]
+            self._add_audio_paths(paths, volumes, muted, add_timeline=False)
+            self.audio_solo_index = int(audio_data.get("solo", -1))
+            if self.audio_solo_index >= len(self.audio_tracks):
+                self.audio_solo_index = -1
+            self.master_volume.setValue(int(audio_data.get("master_volume", 80)))
+            self.speed.setValue(int(audio_data.get("speed", 100)))
+            self.audio_loop.setChecked(bool(audio_data.get("loop", False)))
+            self._refresh_audio_labels()
+            self._apply_audio_mix()
             self.refresh_timeline_labels()
             self.status.showMessage("Project opened: " + path)
         except (OSError, ValueError) as exc:
