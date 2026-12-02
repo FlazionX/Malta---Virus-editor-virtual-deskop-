@@ -551,6 +551,42 @@ class MaltaWindow(QMainWindow):
             self.audio_time = QLabel("00:00 / 00:00")
             page.body.addWidget(self.audio_time)
 
+            page.body.addWidget(QLabel("Обрезка выбранной дорожки (секунды, конец 0 = до конца файла)"))
+            trim_row = QHBoxLayout()
+            self.audio_trim_start = QSpinBox()
+            self.audio_trim_start.setRange(0, 36000)
+            self.audio_trim_start.setSuffix(" с")
+            self.audio_trim_start.setToolTip("Начало фрагмента")
+            self.audio_trim_end = QSpinBox()
+            self.audio_trim_end.setRange(0, 36000)
+            self.audio_trim_end.setSuffix(" с")
+            self.audio_trim_end.setToolTip("Конец фрагмента; 0 — до конца файла")
+            trim_row.addWidget(QLabel("Начало"))
+            trim_row.addWidget(self.audio_trim_start)
+            trim_row.addWidget(QLabel("Конец"))
+            trim_row.addWidget(self.audio_trim_end)
+            page.body.addLayout(trim_row)
+            self.audio_trim_start.valueChanged.connect(lambda value: self.set_audio_clip_bound("start", value))
+            self.audio_trim_end.valueChanged.connect(lambda value: self.set_audio_clip_bound("end", value))
+
+            page.body.addWidget(QLabel("Плавное появление / затухание"))
+            fade_row = QHBoxLayout()
+            self.audio_fade_in = QSpinBox()
+            self.audio_fade_in.setRange(0, 60)
+            self.audio_fade_in.setSuffix(" с")
+            self.audio_fade_in.setToolTip("Fade In")
+            self.audio_fade_out = QSpinBox()
+            self.audio_fade_out.setRange(0, 60)
+            self.audio_fade_out.setSuffix(" с")
+            self.audio_fade_out.setToolTip("Fade Out")
+            fade_row.addWidget(QLabel("Fade In"))
+            fade_row.addWidget(self.audio_fade_in)
+            fade_row.addWidget(QLabel("Fade Out"))
+            fade_row.addWidget(self.audio_fade_out)
+            page.body.addLayout(fade_row)
+            self.audio_fade_in.valueChanged.connect(lambda value: self.set_audio_fade("in", value))
+            self.audio_fade_out.valueChanged.connect(lambda value: self.set_audio_fade("out", value))
+
             flags = QHBoxLayout()
             self.audio_loop = QCheckBox("Повтор")
             self.audio_mute = QCheckBox("Без звука")
@@ -591,6 +627,9 @@ class MaltaWindow(QMainWindow):
             self.audio_track_volumes = []
             self.audio_track_muted = []
             self.audio_solo_index = -1
+            self.audio_fx_timer = QTimer(self)
+            self.audio_fx_timer.setInterval(30)
+            self.audio_fx_timer.timeout.connect(self._update_audio_effects)
         elif name == "Visual Effects":
             page.body.addWidget(QLabel("Эффекты показываются только внутри окна виртуального процесса."))
             self.effect_choice = QComboBox()
@@ -1034,7 +1073,9 @@ class MaltaWindow(QMainWindow):
     def _sync_audio_track_controls(self):
         index = self._selected_audio_index()
         valid = 0 <= index < len(self.audio_tracks)
-        for control in (self.volume, self.audio_mute, self.audio_solo):
+        for control in (self.volume, self.audio_mute, self.audio_solo,
+                        self.audio_trim_start, self.audio_trim_end,
+                        self.audio_fade_in, self.audio_fade_out):
             control.setEnabled(valid)
         if not valid:
             self.audio_position.setRange(0, 0)
@@ -1049,7 +1090,16 @@ class MaltaWindow(QMainWindow):
         self.audio_solo.blockSignals(True)
         self.audio_solo.setChecked(self.audio_solo_index == index)
         self.audio_solo.blockSignals(False)
-        player = self.audio_tracks[index]["player"]
+        track = self.audio_tracks[index]
+        for control, key in ((self.audio_trim_start, "clip_start"),
+                             (self.audio_trim_end, "clip_end"),
+                             (self.audio_fade_in, "fade_in"),
+                             (self.audio_fade_out, "fade_out")):
+            control.blockSignals(True)
+            value = track.get(key, 0)
+            control.setValue(int(value / 1000) if key.startswith("clip_") else int(value))
+            control.blockSignals(False)
+        player = track["player"]
         self.audio_position.setRange(0, max(0, player.duration()))
         self.audio_position.setValue(player.position())
         self.audio_time.setText("{} / {}".format(
@@ -1063,8 +1113,20 @@ class MaltaWindow(QMainWindow):
             muted = self.audio_track_muted[index]
             if self.audio_solo_index >= 0 and index != self.audio_solo_index:
                 muted = True
-            level = 0.0 if muted else (self.audio_track_volumes[index] / 100.0) * master
-            track["output"].setVolume(max(0.0, min(1.0, level)))
+            base = 0.0 if muted else (self.audio_track_volumes[index] / 100.0) * master
+            player = track["player"]
+            position = player.position()
+            duration = player.duration()
+            clip_start = max(0, track.get("clip_start", 0))
+            clip_end = track.get("clip_end", 0) or duration
+            gain = 1.0
+            fade_in = max(0, track.get("fade_in", 0)) * 1000
+            fade_out = max(0, track.get("fade_out", 0)) * 1000
+            if fade_in and position < clip_start + fade_in:
+                gain = min(gain, max(0.0, (position - clip_start) / fade_in))
+            if fade_out and clip_end > 0 and position > clip_end - fade_out:
+                gain = min(gain, max(0.0, (clip_end - position) / fade_out))
+            track["output"].setVolume(max(0.0, min(1.0, base * gain)))
 
     def import_audio(self):
         paths, _ = QFileDialog.getOpenFileNames(
@@ -1096,8 +1158,17 @@ class MaltaWindow(QMainWindow):
                     "Ошибка аудио «{}»: {}".format(n, message)))
             player.mediaStatusChanged.connect(
                 lambda status, p=player: self._handle_audio_status(p, status))
+            player.positionChanged.connect(
+                lambda position, p=player: self._enforce_audio_clip(p, position))
+            player.playbackStateChanged.connect(self._audio_playback_state_changed)
+            saved = getattr(self, "_audio_restore_settings", [])
+            saved_track = saved[len(self.audio_tracks)] if len(saved) > len(self.audio_tracks) else {}
             self.audio_tracks.append({
-                "name": name, "path": path, "player": player, "output": output
+                "name": name, "path": path, "player": player, "output": output,
+                "clip_start": int(saved_track.get("clip_start", 0)),
+                "clip_end": int(saved_track.get("clip_end", 0)),
+                "fade_in": int(saved_track.get("fade_in", 0)),
+                "fade_out": int(saved_track.get("fade_out", 0)),
             })
             index = len(self.audio_tracks) - 1
             self.audio_track_volumes.append(
@@ -1123,6 +1194,8 @@ class MaltaWindow(QMainWindow):
         self.audio_track_volumes.clear()
         self.audio_track_muted.clear()
         self.audio_solo_index = -1
+        if hasattr(self, "audio_fx_timer"):
+            self.audio_fx_timer.stop()
         self.audio_list.clear()
         self.audio_player = None
         self.audio_output = None
@@ -1130,8 +1203,72 @@ class MaltaWindow(QMainWindow):
 
     def _handle_audio_status(self, player, media_status):
         if media_status == QMediaPlayer.EndOfMedia and self.audio_loop.isChecked():
-            player.setPosition(0)
+            track = self._audio_track_for_player(player)
+            player.setPosition(track.get("clip_start", 0) if track else 0)
             player.play()
+
+    def _audio_track_for_player(self, player):
+        return next((track for track in self.audio_tracks if track["player"] is player), None)
+
+    def _audio_playback_state_changed(self, state):
+        if not hasattr(self, "audio_fx_timer"):
+            return
+        if any(track["player"].playbackState() == QMediaPlayer.PlayingState for track in self.audio_tracks):
+            if not self.audio_fx_timer.isActive():
+                self.audio_fx_timer.start()
+        elif self.audio_fx_timer.isActive():
+            self.audio_fx_timer.stop()
+        self._apply_audio_mix()
+
+    def _update_audio_effects(self):
+        self._apply_audio_mix()
+        if not any(track["player"].playbackState() == QMediaPlayer.PlayingState for track in self.audio_tracks):
+            self.audio_fx_timer.stop()
+
+    def _enforce_audio_clip(self, player, position):
+        track = self._audio_track_for_player(player)
+        if not track:
+            return
+        clip_end = track.get("clip_end", 0) or player.duration()
+        clip_start = track.get("clip_start", 0)
+        if clip_end > 0 and position >= clip_end:
+            if self.audio_loop.isChecked() and player.playbackState() == QMediaPlayer.PlayingState:
+                player.setPosition(clip_start)
+            else:
+                player.pause()
+                player.setPosition(clip_end)
+        if player is self._selected_audio_player():
+            self._apply_audio_mix()
+
+    def set_audio_clip_bound(self, bound, seconds):
+        index = self._selected_audio_index()
+        if not 0 <= index < len(self.audio_tracks):
+            return
+        track = self.audio_tracks[index]
+        value = max(0, int(seconds) * 1000)
+        if bound == "start":
+            track["clip_start"] = value
+            if track["clip_end"] and track["clip_end"] <= value:
+                track["clip_end"] = 0
+                self.audio_trim_end.blockSignals(True)
+                self.audio_trim_end.setValue(0)
+                self.audio_trim_end.blockSignals(False)
+        else:
+            if value and value <= track["clip_start"]:
+                self.status.showMessage("Конец фрагмента должен быть позже начала")
+                self.audio_trim_end.blockSignals(True)
+                self.audio_trim_end.setValue(0)
+                self.audio_trim_end.blockSignals(False)
+                return
+            track["clip_end"] = value
+        self._apply_audio_mix()
+
+    def set_audio_fade(self, direction, seconds):
+        index = self._selected_audio_index()
+        if not 0 <= index < len(self.audio_tracks):
+            return
+        self.audio_tracks[index]["fade_" + direction] = max(0, int(seconds))
+        self._apply_audio_mix()
 
     def select_audio_track(self, row):
         if row < 0 or row >= len(self.audio_tracks):
@@ -1149,6 +1286,10 @@ class MaltaWindow(QMainWindow):
             return
         for track in self.audio_tracks:
             player = track["player"]
+            start = max(0, track.get("clip_start", 0))
+            end = track.get("clip_end", 0)
+            if player.position() < start or (end and player.position() >= end):
+                player.setPosition(start)
             if player.playbackState() != QMediaPlayer.PlayingState:
                 player.play()
         self.status.showMessage("Воспроизведение аудиомикса")
@@ -1160,7 +1301,9 @@ class MaltaWindow(QMainWindow):
     def stop_audio(self):
         for track in self.audio_tracks:
             track["player"].stop()
-            track["player"].setPosition(0)
+            track["player"].setPosition(track.get("clip_start", 0))
+        if hasattr(self, "audio_fx_timer"):
+            self.audio_fx_timer.stop()
         self._sync_audio_track_controls()
 
     def remove_audio_track(self):
@@ -1375,7 +1518,11 @@ class MaltaWindow(QMainWindow):
             "virtual_files": [self.virtual_file_list.item(i).text() for i in range(self.virtual_file_list.count())],
             "audio": {
                 "tracks": [{"path": track["path"], "volume": self.audio_track_volumes[i],
-                            "muted": self.audio_track_muted[i]}
+                            "muted": self.audio_track_muted[i],
+                            "clip_start": track.get("clip_start", 0),
+                            "clip_end": track.get("clip_end", 0),
+                            "fade_in": track.get("fade_in", 0),
+                            "fade_out": track.get("fade_out", 0)}
                            for i, track in enumerate(self.audio_tracks)],
                 "solo": self.audio_solo_index,
                 "master_volume": self.master_volume.value(),
@@ -1417,7 +1564,9 @@ class MaltaWindow(QMainWindow):
             paths = [entry.get("path", "") for entry in saved_tracks if isinstance(entry, dict)]
             volumes = [entry.get("volume", 100) for entry in saved_tracks if isinstance(entry, dict)]
             muted = [entry.get("muted", False) for entry in saved_tracks if isinstance(entry, dict)]
+            self._audio_restore_settings = [entry for entry in saved_tracks if isinstance(entry, dict)]
             self._add_audio_paths(paths, volumes, muted, add_timeline=False)
+            self._audio_restore_settings = []
             self.audio_solo_index = int(audio_data.get("solo", -1))
             if self.audio_solo_index >= len(self.audio_tracks):
                 self.audio_solo_index = -1
