@@ -1,0 +1,623 @@
+import sys
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QFont
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
+    QHBoxLayout, QVBoxLayout, QGridLayout, QSplitter, QListWidget,
+    QListWidgetItem, QStackedWidget, QLineEdit, QTextEdit, QComboBox,
+    QCheckBox, QSlider, QToolButton, QMenu, QFileDialog, QMessageBox,
+    QStatusBar, QInputDialog
+)
+
+APP_NAME = "Malta"
+APP_VERSION = "0.1.0"
+
+
+class TitleBar(QFrame):
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.setObjectName("TitleBar")
+        self.drag_offset = None
+        row = QHBoxLayout(self)
+        row.setContentsMargins(9, 0, 5, 0)
+        mark = QLabel("M")
+        mark.setObjectName("AppMark")
+        mark.setFixedSize(24, 24)
+        mark.setAlignment(Qt.AlignCenter)
+        title = QLabel("Malta  |  Visual Simulation Studio")
+        title.setObjectName("WindowTitle")
+        row.addWidget(mark)
+        row.addWidget(title)
+        row.addStretch()
+        for text, name, callback in [
+            ("—", "WindowButton", window.showMinimized),
+            ("□", "WindowButton", self.toggle_maximize),
+            ("×", "CloseButton", window.close),
+        ]:
+            button = QPushButton(text)
+            button.setObjectName(name)
+            button.setFixedSize(34, 26)
+            button.clicked.connect(callback)
+            row.addWidget(button)
+
+    def toggle_maximize(self):
+        self.window.showNormal() if self.window.isMaximized() else self.window.showMaximized()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and not self.window.isMaximized():
+            self.drag_offset = event.globalPosition().toPoint() - self.window.frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, event):
+        if self.drag_offset is not None and event.buttons() & Qt.LeftButton:
+            self.window.move(event.globalPosition().toPoint() - self.drag_offset)
+
+    def mouseReleaseEvent(self, event):
+        self.drag_offset = None
+
+
+class VirtualDesktop(QFrame):
+    """A contained desktop simulation. It never controls the host Windows shell."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("VirtualDesktop")
+        self.task_manager_enabled = True
+        self.taskbar_enabled = True
+        self.start_enabled = True
+        self.icons_enabled = True
+        self.windows = []
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        self.wallpaper = QWidget()
+        self.wallpaper.setObjectName("Wallpaper")
+        self.wallpaper_layout = QVBoxLayout(self.wallpaper)
+        self.wallpaper_layout.setContentsMargins(14, 14, 14, 10)
+        self.icon_grid = QGridLayout()
+        self.icon_grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.icon_grid.setSpacing(8)
+        self.wallpaper_layout.addLayout(self.icon_grid)
+        self.wallpaper_layout.addStretch()
+        self.window_area = QVBoxLayout()
+        self.window_area.setAlignment(Qt.AlignCenter)
+        self.wallpaper_layout.addLayout(self.window_area)
+
+        self.start_menu = QFrame(self.wallpaper)
+        self.start_menu.setObjectName("VirtualStartMenu")
+        menu_layout = QVBoxLayout(self.start_menu)
+        menu_layout.addWidget(QLabel("Start"))
+        for app_name in ["File Explorer", "Notepad", "Settings", "Task Manager"]:
+            button = QPushButton(app_name)
+            button.clicked.connect(lambda checked=False, n=app_name: self.open_app(n))
+            menu_layout.addWidget(button)
+        self.start_menu.hide()
+
+        for name, symbol in [("This PC", "▣"), ("Recycle Bin", "♲"), ("Documents", "▤"), ("Notepad", "▧")]:
+            self.add_icon(name, symbol)
+
+        self.taskbar = QFrame()
+        self.taskbar.setObjectName("VirtualTaskbar")
+        task = QHBoxLayout(self.taskbar)
+        task.setContentsMargins(7, 3, 9, 3)
+        self.start_button = QPushButton("⊞")
+        self.start_button.setObjectName("VirtualStartButton")
+        self.start_button.setFixedSize(38, 30)
+        self.start_button.clicked.connect(self.toggle_start)
+        task.addWidget(self.start_button)
+        self.running_apps = QHBoxLayout()
+        task.addLayout(self.running_apps)
+        task.addStretch()
+        self.clock = QLabel()
+        self.clock.setObjectName("VirtualClock")
+        task.addWidget(self.clock)
+        root.addWidget(self.wallpaper, 1)
+        root.addWidget(self.taskbar)
+        self.clock_timer = QTimer(self)
+        self.clock_timer.timeout.connect(self.update_clock)
+        self.clock_timer.start(1000)
+        self.update_clock()
+
+    def update_clock(self):
+        self.clock.setText(datetime.now().strftime("%H:%M\n%d.%m.%Y"))
+
+    def add_icon(self, name, symbol):
+        button = QToolButton()
+        button.setObjectName("DesktopIcon")
+        button.setText(symbol + "\n" + name)
+        button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        button.setFixedSize(82, 70)
+        button.clicked.connect(lambda checked=False, n=name: self.open_app(n))
+        self.icon_grid.addWidget(button, self.icon_grid.count(), 0)
+
+    def toggle_start(self):
+        if not self.start_enabled:
+            return
+        self.start_menu.setVisible(not self.start_menu.isVisible())
+        self.start_menu.move(7, max(8, self.wallpaper.height() - 275))
+        self.start_menu.raise_()
+
+    def open_app(self, name):
+        if name == "Task Manager" and not self.task_manager_enabled:
+            self.notice("Task Manager is disabled in this virtual scenario.")
+            return
+        panel = QFrame()
+        panel.setObjectName("VirtualAppWindow")
+        panel.setMinimumSize(300, 175)
+        layout = QVBoxLayout(panel)
+        header = QHBoxLayout()
+        caption = QLabel(name)
+        caption.setStyleSheet("font-weight: 600;")
+        close = QPushButton("×")
+        close.setFixedWidth(28)
+        close.clicked.connect(panel.deleteLater)
+        header.addWidget(caption)
+        header.addStretch()
+        header.addWidget(close)
+        layout.addLayout(header)
+        content = QLabel(name + "\n\nSimulated application inside Malta.")
+        content.setAlignment(Qt.AlignCenter)
+        layout.addWidget(content, 1)
+        self.window_area.addWidget(panel)
+        self.windows.append(panel)
+        self.notice("Opened virtual app: " + name)
+
+    def notice(self, message):
+        self.setToolTip(message)
+
+    def set_component(self, component, enabled):
+        if component == "Taskbar":
+            self.taskbar.setVisible(enabled)
+        elif component == "Start menu":
+            self.start_enabled = enabled
+            self.start_button.setEnabled(enabled)
+            if not enabled:
+                self.start_menu.hide()
+        elif component == "Desktop icons":
+            self.icons_enabled = enabled
+            for i in range(self.icon_grid.count()):
+                widget = self.icon_grid.itemAt(i).widget()
+                if widget:
+                    widget.setVisible(enabled)
+        elif component == "Task Manager":
+            self.task_manager_enabled = enabled
+
+    def reset(self):
+        self.set_component("Taskbar", True)
+        self.set_component("Start menu", True)
+        self.set_component("Desktop icons", True)
+        self.set_component("Task Manager", True)
+        self.start_menu.hide()
+        while self.window_area.count():
+            item = self.window_area.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+
+class Page(QWidget):
+    def __init__(self, title, description):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 14, 15, 12)
+        heading = QLabel(title)
+        heading.setObjectName("PageHeading")
+        desc = QLabel(description)
+        desc.setObjectName("PageDescription")
+        desc.setWordWrap(True)
+        layout.addWidget(heading)
+        layout.addWidget(desc)
+        self.body = QVBoxLayout()
+        self.body.setSpacing(9)
+        layout.addLayout(self.body)
+        layout.addStretch()
+
+
+class MaltaWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.setMinimumSize(1120, 720)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
+        self.project_name = "Untitled project"
+        self.event_log = []
+        self.desktop = None
+        self.setCentralWidget(QWidget())
+        root = QVBoxLayout(self.centralWidget())
+        root.setContentsMargins(1, 1, 1, 1)
+        root.setSpacing(0)
+        root.addWidget(TitleBar(self))
+        self.add_menu(root)
+
+        split = QSplitter(Qt.Horizontal)
+        root.addWidget(split, 1)
+        self.nav = QListWidget()
+        self.nav.setObjectName("Navigation")
+        self.nav.setFixedWidth(190)
+        split.addWidget(self.nav)
+        self.stack = QStackedWidget()
+        split.addWidget(self.stack)
+        self.props = self.build_properties()
+        self.props.setMinimumWidth(215)
+        self.props.setMaximumWidth(280)
+        split.addWidget(self.props)
+        split.setSizes([190, 700, 240])
+
+        self.pages = {}
+        tools = [
+            ("Dashboard", "⌂", "Workspace overview and recent project activity."),
+            ("Virtual Desktop", "▣", "Interactive Windows-like desktop contained inside Malta."),
+            ("Messages", "▤", "Design simulated messages and dialog windows."),
+            ("Windows", "▢", "Create and preview virtual application windows."),
+            ("Mouse", "↖", "Configure mouse behaviour inside the virtual desktop."),
+            ("Keyboard", "⌨", "Configure virtual keys and shortcut behaviour."),
+            ("Taskbar & Start", "⊞", "Control simulated taskbar, Start menu and desktop items."),
+            ("Audio Studio", "♫", "Import audio and manage simulation sound levels."),
+            ("Visual Effects", "✧", "Add visual effects to the contained simulation."),
+            ("Timeline", "▥", "Arrange events in a visual sequence."),
+            ("Virtual Files", "▧", "Manage project-owned virtual files."),
+            ("Event Log", "≡", "Review actions performed in the virtual environment."),
+            ("Settings", "⚙", "Configure Malta workspace preferences."),
+        ]
+        for name, glyph, desc in tools:
+            self.add_page(name, glyph, desc)
+        self.nav.currentRowChanged.connect(self.change_page)
+        self.nav.setCurrentRow(0)
+
+        self.timeline = self.build_timeline()
+        root.addWidget(self.timeline)
+        self.status = QStatusBar()
+        self.status.showMessage("Ready  |  Virtual environment stopped")
+        root.addWidget(self.status)
+        self.apply_style()
+
+    def add_menu(self, root):
+        bar = QFrame()
+        bar.setObjectName("MenuBar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(7, 1, 7, 1)
+        for name, entries in {
+            "File": ["New Project", "Open Project", "Save Project", "Exit"],
+            "Edit": ["Undo", "Redo"],
+            "View": ["Reset Layout"],
+            "Tools": ["Open Virtual Desktop", "Emergency Reset", "Clear Event Log"],
+            "Help": ["About Malta"],
+        }.items():
+            button = QToolButton()
+            button.setText(name)
+            button.setPopupMode(QToolButton.InstantPopup)
+            menu = QMenu(button)
+            for entry in entries:
+                action = QAction(entry, self)
+                action.triggered.connect(lambda checked=False, e=entry: self.menu_action(e))
+                menu.addAction(action)
+            button.setMenu(menu)
+            row.addWidget(button)
+        row.addStretch()
+        root.addWidget(bar)
+
+    def add_page(self, name, glyph, description):
+        item = QListWidgetItem(glyph + "   " + name)
+        item.setToolTip(description)
+        self.nav.addItem(item)
+        page = Page(name, description)
+        self.pages[name] = page
+        self.stack.addWidget(page)
+        self.configure_page(name, page)
+
+    def configure_page(self, name, page):
+        if name == "Dashboard":
+            page.body.addWidget(QLabel("Welcome to Malta"))
+            page.body.addWidget(QLabel("Choose a tool on the left or open the virtual desktop to begin."))
+            page.body.addWidget(self.button("Open Virtual Desktop", lambda: self.select_tool("Virtual Desktop")))
+            page.body.addWidget(self.button("Create project", lambda: self.project_action("New Project")))
+            page.body.addWidget(QLabel("All simulated system controls are contained inside Malta."))
+        elif name == "Virtual Desktop":
+            self.desktop = VirtualDesktop()
+            page.body.addWidget(self.desktop, 1)
+            row = QHBoxLayout()
+            row.addWidget(self.button("Open File Explorer", lambda: self.desktop.open_app("File Explorer")))
+            row.addWidget(self.button("Open Notepad", lambda: self.desktop.open_app("Notepad")))
+            row.addWidget(self.button("Reset desktop", self.reset_desktop))
+            page.body.addLayout(row)
+        elif name == "Messages":
+            self.msg_title = QLineEdit("Malta message")
+            self.msg_text = QTextEdit("This is a simulated message.")
+            self.msg_text.setMaximumHeight(100)
+            self.msg_type = QComboBox()
+            self.msg_type.addItems(["Information", "Warning", "Error", "Question"])
+            page.body.addWidget(QLabel("Window title"))
+            page.body.addWidget(self.msg_title)
+            page.body.addWidget(QLabel("Message text"))
+            page.body.addWidget(self.msg_text)
+            page.body.addWidget(self.msg_type)
+            page.body.addWidget(self.button("Preview message", self.preview_message))
+        elif name == "Windows":
+            self.window_name = QLineEdit("New virtual window")
+            page.body.addWidget(QLabel("Window title"))
+            page.body.addWidget(self.window_name)
+            page.body.addWidget(self.button("Create virtual window", lambda: self.desktop.open_app(self.window_name.text()) if self.desktop else self.select_tool("Virtual Desktop")))
+        elif name == "Mouse":
+            page.body.addWidget(QLabel("These options affect only the virtual desktop input model."))
+            for label in ["Pointer movement", "Left click", "Right click", "Middle click", "Scroll wheel"]:
+                cb = QCheckBox("Enable " + label.lower())
+                cb.setChecked(True)
+                cb.stateChanged.connect(lambda state, n=label: self.log(n + ": " + ("enabled" if state else "disabled")))
+                page.body.addWidget(cb)
+        elif name == "Keyboard":
+            page.body.addWidget(QLabel("Virtual keyboard settings — host Windows shortcuts are never intercepted."))
+            for label in ["Typing", "Ctrl shortcuts", "Alt shortcuts", "Windows key", "Function keys", "Navigation keys"]:
+                cb = QCheckBox("Enable " + label.lower())
+                cb.setChecked(True)
+                cb.stateChanged.connect(lambda state, n=label: self.log(n + ": " + ("enabled" if state else "disabled")))
+                page.body.addWidget(cb)
+        elif name == "Taskbar & Start":
+            for label in ["Taskbar", "Start menu", "Desktop icons", "Task Manager"]:
+                cb = QCheckBox("Enable " + label)
+                cb.setChecked(True)
+                cb.stateChanged.connect(lambda state, n=label: self.toggle_virtual_component(n, bool(state)))
+                page.body.addWidget(cb)
+            page.body.addWidget(QLabel("Changes apply only to the embedded virtual desktop."))
+        elif name == "Audio Studio":
+            self.audio_list = QListWidget()
+            self.audio_list.addItem("No audio imported")
+            page.body.addWidget(self.audio_list)
+            page.body.addWidget(self.button("Import audio files", self.import_audio))
+            page.body.addWidget(QLabel("Master volume"))
+            self.volume = QSlider(Qt.Horizontal)
+            self.volume.setRange(0, 100)
+            self.volume.setValue(80)
+            self.volume.valueChanged.connect(lambda v: self.log("Master audio level: " + str(v) + "%"))
+            page.body.addWidget(self.volume)
+            page.body.addWidget(QLabel("Multitrack playback, waveform editing and voice recording are planned for the next milestone."))
+        elif name == "Visual Effects":
+            for effect in ["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification"]:
+                page.body.addWidget(self.button("Add " + effect, lambda e=effect: self.add_event(e)))
+        elif name == "Timeline":
+            page.body.addWidget(QLabel("Add tools and events to build a simulation sequence."))
+            page.body.addWidget(self.button("Add timeline marker", lambda: self.add_event("Marker")))
+        elif name == "Virtual Files":
+            page.body.addWidget(QLabel("Virtual files belong to the Malta project and do not change real Windows files."))
+            page.body.addWidget(self.button("Create virtual file", self.create_virtual_file))
+        elif name == "Event Log":
+            self.event_list = QListWidget()
+            page.body.addWidget(self.event_list)
+            page.body.addWidget(self.button("Clear event log", self.clear_log))
+        elif name == "Settings":
+            page.body.addWidget(QLabel("Application frame: custom Malta title bar"))
+            page.body.addWidget(QLabel("Theme: classic light Windows desktop style"))
+            page.body.addWidget(QLabel("Virtual desktop: contained mode"))
+            page.body.addWidget(self.button("Reset virtual desktop", self.reset_desktop))
+
+    def build_properties(self):
+        panel = QFrame()
+        panel.setObjectName("PropertiesPanel")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(10, 12, 10, 10)
+        heading = QLabel("Properties")
+        heading.setObjectName("PanelHeading")
+        layout.addWidget(heading)
+        layout.addWidget(QLabel("Selected tool"))
+        self.selected_tool = QLabel("Dashboard")
+        self.selected_tool.setObjectName("PropertyValue")
+        layout.addWidget(self.selected_tool)
+        layout.addWidget(QLabel("Project"))
+        self.project_label = QLabel(self.project_name)
+        self.project_label.setWordWrap(True)
+        layout.addWidget(self.project_label)
+        layout.addWidget(QLabel("Environment"))
+        layout.addWidget(QLabel("Contained simulation"))
+        layout.addStretch()
+        layout.addWidget(QLabel("Malta Visual Simulation Studio"))
+        layout.addWidget(QLabel("Version " + APP_VERSION))
+        return panel
+
+    def build_timeline(self):
+        panel = QFrame()
+        panel.setObjectName("TimelinePanel")
+        panel.setMinimumHeight(145)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(10, 6, 10, 7)
+        top = QHBoxLayout()
+        heading = QLabel("Timeline")
+        heading.setObjectName("PanelHeading")
+        top.addWidget(heading)
+        top.addStretch()
+        top.addWidget(self.button("+ Add event", lambda: self.add_event("New event")))
+        layout.addLayout(top)
+        self.timeline_list = QListWidget()
+        self.timeline_list.setMaximumHeight(88)
+        self.timeline_list.addItem("No events yet — add a tool or marker.")
+        layout.addWidget(self.timeline_list)
+        return panel
+
+    def button(self, text, callback):
+        button = QPushButton(text)
+        button.clicked.connect(callback)
+        return button
+
+    def select_tool(self, name):
+        for i in range(self.nav.count()):
+            if self.nav.item(i).text().endswith(name):
+                self.nav.setCurrentRow(i)
+                return
+
+    def change_page(self, index):
+        if index < 0:
+            return
+        self.stack.setCurrentIndex(index)
+        name = self.nav.item(index).text().split("   ", 1)[-1]
+        self.selected_tool.setText(name)
+        self.status.showMessage("Selected tool: " + name)
+
+    def log(self, message):
+        self.event_log.append(message)
+        if hasattr(self, "event_list"):
+            self.event_list.addItem(message)
+        self.status.showMessage(message)
+
+    def toggle_virtual_component(self, name, enabled):
+        if self.desktop:
+            self.desktop.set_component(name, enabled)
+        self.log(name + ": " + ("enabled" if enabled else "disabled"))
+
+    def reset_desktop(self):
+        if self.desktop:
+            self.desktop.reset()
+            self.log("Virtual desktop reset")
+        else:
+            self.status.showMessage("Open the virtual desktop first")
+
+    def add_event(self, name):
+        if self.timeline_list.count() == 1 and self.timeline_list.item(0).text().startswith("No events"):
+            self.timeline_list.clear()
+        self.timeline_list.addItem("{:02d}   {:02d}:00   {}".format(self.timeline_list.count() + 1, self.timeline_list.count() * 3, name))
+        self.log("Timeline event added: " + name)
+
+    def preview_message(self):
+        title = self.msg_title.text().strip() or "Malta message"
+        text = self.msg_text.toPlainText()
+        kind = self.msg_type.currentText()
+        if kind == "Error":
+            QMessageBox.critical(self, title, text)
+        elif kind == "Warning":
+            QMessageBox.warning(self, title, text)
+        elif kind == "Question":
+            QMessageBox.question(self, title, text)
+        else:
+            QMessageBox.information(self, title, text)
+
+    def import_audio(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import audio", "", "Audio files (*.mp3 *.wav *.ogg *.flac)")
+        if not paths:
+            return
+        if self.audio_list.count() == 1 and self.audio_list.item(0).text() == "No audio imported":
+            self.audio_list.clear()
+        for path in paths:
+            self.audio_list.addItem(path.replace("\\", "/").split("/")[-1])
+            self.add_event("Audio: " + path.replace("\\", "/").split("/")[-1])
+
+    def create_virtual_file(self):
+        name, ok = QInputDialog.getText(self, "New virtual file", "File name:")
+        if ok and name.strip():
+            self.log("Virtual file created: " + name.strip())
+
+    def clear_log(self):
+        self.event_log.clear()
+        if hasattr(self, "event_list"):
+            self.event_list.clear()
+        self.status.showMessage("Event log cleared")
+
+    def menu_action(self, action):
+        if action == "Exit":
+            self.close()
+        elif action == "About Malta":
+            QMessageBox.about(self, "About Malta", "Malta Visual Simulation Studio\nVersion " + APP_VERSION)
+        elif action == "Open Virtual Desktop":
+            self.select_tool("Virtual Desktop")
+        elif action == "Emergency Reset":
+            self.reset_desktop()
+        elif action == "Clear Event Log":
+            self.clear_log()
+        elif action == "New Project":
+            name, ok = QInputDialog.getText(self, "New project", "Project name:", text="Untitled project")
+            if ok and name.strip():
+                self.project_name = name.strip()
+                self.project_label.setText(self.project_name)
+                self.status.showMessage("Created project: " + self.project_name)
+        elif action == "Save Project":
+            self.save_project()
+        elif action == "Open Project":
+            self.open_project()
+
+    def save_project(self):
+        import json
+        path, _ = QFileDialog.getSaveFileName(self, "Save Malta project", self.project_name + ".vlp", "Malta Project (*.vlp)")
+        if not path:
+            return
+        data = {
+            "app": APP_NAME,
+            "version": APP_VERSION,
+            "project": self.project_name,
+            "timeline": [self.timeline_list.item(i).text() for i in range(self.timeline_list.count())],
+            "events": self.event_log,
+        }
+        try:
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(data, file, ensure_ascii=False, indent=2)
+            self.status.showMessage("Project saved: " + path)
+        except OSError as exc:
+            QMessageBox.critical(self, "Save error", str(exc))
+
+    def open_project(self):
+        import json
+        path, _ = QFileDialog.getOpenFileName(self, "Open Malta project", "", "Malta Project (*.vlp)")
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as file:
+                data = json.load(file)
+            self.project_name = data.get("project", "Imported project")
+            self.project_label.setText(self.project_name)
+            self.timeline_list.clear()
+            for entry in data.get("timeline", []):
+                self.timeline_list.addItem(entry)
+            self.event_log = data.get("events", [])
+            self.status.showMessage("Project opened: " + path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Open error", str(exc))
+
+    def apply_style(self):
+        self.setStyleSheet("""
+            QWidget { font-family: 'Segoe UI'; font-size: 9pt; color: #202020; }
+            #TitleBar { background: #dce8f2; border-bottom: 1px solid #aebdca; min-height: 34px; max-height: 34px; }
+            #AppMark { background: #397eae; color: white; font-weight: bold; border: 1px solid #245b88; }
+            #WindowTitle { color: #263746; }
+            #WindowButton, #CloseButton { background: transparent; border: none; color: #263746; }
+            #WindowButton:hover { background: #c4d8e8; }
+            #CloseButton:hover { background: #d9534f; color: white; }
+            #MenuBar { background: #f4f4f4; border-bottom: 1px solid #c8c8c8; }
+            QToolButton { padding: 4px 8px; background: transparent; border: 1px solid transparent; }
+            QToolButton:hover { background: #e4edf5; border: 1px solid #b8cbdc; }
+            #Navigation { background: #f2f2f2; border: none; border-right: 1px solid #c5c5c5; padding: 5px; }
+            #Navigation::item { padding: 8px 5px; border: 1px solid transparent; }
+            #Navigation::item:selected { background: #dcebf7; border: 1px solid #9bbbd5; color: #153f61; }
+            #Navigation::item:hover { background: #e8f0f6; }
+            #PropertiesPanel, #TimelinePanel { background: #f2f2f2; border-left: 1px solid #c5c5c5; }
+            #TimelinePanel { border-left: none; border-top: 1px solid #c5c5c5; }
+            #PanelHeading, #PageHeading { font-size: 11pt; font-weight: 600; color: #263f55; }
+            #PageDescription { color: #686868; }
+            #PropertyValue { background: white; border: 1px solid #c5c5c5; padding: 5px; }
+            QPushButton { background: #f7f7f7; border: 1px solid #b8b8b8; padding: 5px 10px; min-height: 22px; }
+            QPushButton:hover { background: #e8f1f8; border-color: #8eafca; }
+            QPushButton:pressed { background: #d8e7f3; }
+            QLineEdit, QTextEdit, QComboBox, QListWidget { background: white; border: 1px solid #bcbcbc; padding: 4px; }
+            QCheckBox { spacing: 7px; }
+            QSlider::groove:horizontal { height: 5px; background: #d0d0d0; }
+            QSlider::handle:horizontal { background: #4388b8; width: 13px; margin: -5px 0; border: 1px solid #28638f; }
+            QStatusBar { background: #eeeeee; border-top: 1px solid #c7c7c7; }
+            #VirtualDesktop { border: 1px solid #9baab5; }
+            #Wallpaper { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #397ba1, stop:1 #78a6b7); }
+            #VirtualTaskbar { background: #263746; border-top: 1px solid #172633; }
+            #VirtualStartButton { background: transparent; color: white; font-size: 18pt; border: none; }
+            #VirtualStartButton:hover { background: #3d5d75; }
+            #VirtualClock { color: white; padding: 2px 8px; }
+            #DesktopIcon { background: transparent; color: white; border: 1px solid transparent; }
+            #DesktopIcon:hover { background: rgba(255,255,255,35); border: 1px solid rgba(255,255,255,90); }
+            #VirtualStartMenu { background: #f3f3f3; border: 1px solid #8d9aa4; min-width: 220px; }
+            #VirtualAppWindow { background: #f5f5f5; border: 1px solid #8295a4; }
+        """)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setFont(QFont("Segoe UI", 9))
+    window = MaltaWindow()
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
