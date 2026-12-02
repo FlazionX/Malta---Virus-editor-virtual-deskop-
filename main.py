@@ -714,6 +714,8 @@ class MaltaWindow(QMainWindow):
         top.addWidget(self.button("+ Add event", lambda: self.add_event("New event")))
         layout.addLayout(top)
         self.timeline_list = QListWidget()
+        self.timeline_undo_stack = [[]]
+        self.timeline_redo_stack = []
         self.timeline_list.setMinimumHeight(78)
         self.timeline_list.setSelectionMode(QListWidget.SingleSelection)
         self.timeline_list.currentRowChanged.connect(self.sync_timeline_controls)
@@ -862,6 +864,51 @@ class MaltaWindow(QMainWindow):
     def add_event(self, name):
         self.add_timeline_item(name, "Effects", 5)
 
+    def _timeline_snapshot(self):
+        snapshot = []
+        for index in range(self.timeline_list.count()):
+            data = self.timeline_list.item(index).data(Qt.UserRole) or {}
+            snapshot.append({
+                "name": data.get("name", "Event"),
+                "track": data.get("track", "Effects"),
+                "duration": int(data.get("duration", 5)),
+            })
+        return snapshot
+
+    def _push_timeline_undo(self):
+        self.timeline_undo_stack.append(self._timeline_snapshot())
+        if len(self.timeline_undo_stack) > 51:
+            self.timeline_undo_stack.pop(0)
+        self.timeline_redo_stack.clear()
+
+    def _restore_timeline_snapshot(self, snapshot):
+        self.timeline_list.clear()
+        for data in snapshot:
+            self.add_timeline_item(
+                data.get("name", "Event"),
+                data.get("track", "Effects"),
+                int(data.get("duration", 5)),
+                record_undo=False)
+        self.refresh_timeline_labels()
+
+    def undo_timeline(self):
+        if not self.timeline_undo_stack:
+            self.status.showMessage("Нет действий для отмены")
+            return
+        self.timeline_redo_stack.append(self._timeline_snapshot())
+        snapshot = self.timeline_undo_stack.pop()
+        self._restore_timeline_snapshot(snapshot)
+        self.status.showMessage("Отменено последнее действие таймлайна")
+
+    def redo_timeline(self):
+        if not self.timeline_redo_stack:
+            self.status.showMessage("Нет действий для повтора")
+            return
+        self.timeline_undo_stack.append(self._timeline_snapshot())
+        snapshot = self.timeline_redo_stack.pop()
+        self._restore_timeline_snapshot(snapshot)
+        self.status.showMessage("Повторено действие таймлайна")
+
     def refresh_timeline_labels(self):
         elapsed = 0
         for index in range(self.timeline_list.count()):
@@ -874,7 +921,9 @@ class MaltaWindow(QMainWindow):
                 duration, data.get("name", "Event")))
             elapsed += duration
 
-    def add_timeline_item(self, name, track, duration):
+    def add_timeline_item(self, name, track, duration, record_undo=True):
+        if record_undo:
+            self._push_timeline_undo()
         index = self.timeline_list.count()
         item = QListWidgetItem("{:02d}  |  {:02d}:00  |  {:<9} | {:>3}s | {}".format(
             index + 1, index * 3, track, duration, name))
@@ -902,6 +951,7 @@ class MaltaWindow(QMainWindow):
         row = self.timeline_list.currentRow()
         if row < 0:
             return
+        self._push_timeline_undo()
         item = self.timeline_list.item(row)
         data = item.data(Qt.UserRole) or {}
         name = data.get("name", "Event")
@@ -918,6 +968,7 @@ class MaltaWindow(QMainWindow):
         row = self.timeline_list.currentRow()
         if row < 0:
             return
+        self._push_timeline_undo()
         item = self.timeline_list.takeItem(row)
         self.refresh_timeline_labels()
         self.log("Timeline event removed: " + item.text())
@@ -927,6 +978,7 @@ class MaltaWindow(QMainWindow):
         target = row + offset
         if row < 0 or target < 0 or target >= self.timeline_list.count():
             return
+        self._push_timeline_undo()
         item = self.timeline_list.takeItem(row)
         self.timeline_list.insertItem(target, item)
         self.timeline_list.setCurrentRow(target)
@@ -1239,6 +1291,9 @@ class MaltaWindow(QMainWindow):
         if ok and name.strip():
             self.log("Virtual file created: " + name.strip())
 
+    def project_action(self, action):
+        self.menu_action(action)
+
     def clear_log(self):
         self.event_log.clear()
         if hasattr(self, "event_list"):
@@ -1246,6 +1301,36 @@ class MaltaWindow(QMainWindow):
         self.status.showMessage("Event log cleared")
 
     def menu_action(self, action):
+        if action == "Undo":
+            self.undo_timeline()
+        elif action == "Redo":
+            self.redo_timeline()
+        elif action == "Reset Layout":
+            self.findChild(QSplitter).setSizes([190, 700, 240])
+            self.status.showMessage("Раскладка восстановлена")
+        elif action == "Exit":
+            self.close()
+        elif action == "About Malta":
+            QMessageBox.about(self, "About Malta", "Malta Visual Simulation Studio\\nVersion " + APP_VERSION)
+        elif action == "Open Virtual Desktop":
+            self.select_tool("Процесс")
+        elif action == "Emergency Reset":
+            self.reset_desktop()
+        elif action == "Clear Event Log":
+            self.clear_log()
+        elif action == "New Project":
+            name, ok = QInputDialog.getText(self, "New project", "Project name:", text="Untitled project")
+            if ok and name.strip():
+                self.project_name = name.strip()
+                self.project_label.setText(self.project_name)
+                self.timeline_list.clear()
+                self._push_timeline_undo()
+                self.status.showMessage("Created project: " + self.project_name)
+        elif action == "Save Project":
+            self.save_project()
+        elif action == "Open Project":
+            self.open_project()
+        return
         if action == "Exit":
             self.close()
         elif action == "About Malta":
