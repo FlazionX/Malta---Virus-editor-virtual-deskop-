@@ -164,6 +164,29 @@ class VirtualDesktop(QFrame):
         self.windows.append(panel)
         self.notice("Opened virtual app: " + name)
 
+    def show_simulated_message(self, title, message, kind):
+        panel = QFrame()
+        panel.setObjectName("VirtualAppWindow")
+        panel.setMinimumSize(320, 190)
+        layout = QVBoxLayout(panel)
+        header = QHBoxLayout()
+        caption = QLabel(title)
+        caption.setStyleSheet("font-weight: 600;")
+        close = QPushButton("×")
+        close.setFixedWidth(28)
+        close.clicked.connect(panel.deleteLater)
+        header.addWidget(caption)
+        header.addStretch()
+        header.addWidget(close)
+        layout.addLayout(header)
+        body = QLabel(kind + "\\n\\n" + message)
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignCenter)
+        layout.addWidget(body, 1)
+        self.window_area.addWidget(panel)
+        self.windows.append(panel)
+        self.notice("Previewed virtual message: " + title)
+
     def notice(self, message):
         self.setToolTip(message)
 
@@ -391,6 +414,7 @@ class MaltaWindow(QMainWindow):
             page.body.addLayout(controls)
             actions = QHBoxLayout()
             actions.addWidget(self.button("Add event", self.add_timeline_event))
+            actions.addWidget(self.button("Apply changes", self.update_timeline_event))
             actions.addWidget(self.button("Remove", self.remove_timeline_event))
             actions.addWidget(self.button("Move up", lambda: self.move_timeline_event(-1)))
             actions.addWidget(self.button("Move down", lambda: self.move_timeline_event(1)))
@@ -534,6 +558,21 @@ class MaltaWindow(QMainWindow):
         self.timeline_track.setCurrentText(data.get("track", "Effects"))
         self.timeline_duration.setValue(int(data.get("duration", 5)))
 
+    def update_timeline_event(self):
+        row = self.timeline_list.currentRow()
+        if row < 0:
+            return
+        item = self.timeline_list.item(row)
+        data = item.data(Qt.UserRole) or {}
+        name = data.get("name", "Event")
+        track = self.timeline_track.currentText()
+        duration = self.timeline_duration.value()
+        data.update({"name": name, "track": track, "duration": duration})
+        item.setData(Qt.UserRole, data)
+        item.setText("{:02d}  |  {:02d}:00  |  {:<9} | {:>3}s | {}".format(
+            row + 1, row * 3, track, duration, name))
+        self.log("Timeline event updated: " + name)
+
     def remove_timeline_event(self):
         row = self.timeline_list.currentRow()
         if row < 0:
@@ -553,16 +592,12 @@ class MaltaWindow(QMainWindow):
 
     def preview_message(self):
         title = self.msg_title.text().strip() or "Malta message"
-        text = self.msg_text.toPlainText()
+        message = self.msg_text.toPlainText()
         kind = self.msg_type.currentText()
-        if kind == "Error":
-            QMessageBox.critical(self, title, text)
-        elif kind == "Warning":
-            QMessageBox.warning(self, title, text)
-        elif kind == "Question":
-            QMessageBox.question(self, title, text)
-        else:
-            QMessageBox.information(self, title, text)
+        if not self.desktop:
+            self.select_tool("Virtual Desktop")
+        self.desktop.show_simulated_message(title, message, kind)
+        self.log("Virtual message previewed: " + title)
 
     def import_audio(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Import audio", "", "Audio files (*.mp3 *.wav *.ogg *.flac)")
