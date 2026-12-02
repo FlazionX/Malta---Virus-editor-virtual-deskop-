@@ -68,6 +68,12 @@ class VirtualDesktop(QFrame):
         self.task_manager_enabled = True
         self.taskbar_enabled = True
         self.start_enabled = True
+        self.input_settings = {
+            "Mouse": {"Pointer movement": True, "Left click": True, "Right click": True,
+                      "Middle click": True, "Scroll wheel": True},
+            "Keyboard": {"Typing": True, "Ctrl shortcuts": True, "Alt shortcuts": True,
+                         "Windows key": True, "Function keys": True, "Navigation keys": True},
+        }
         self.icons_enabled = True
         self.windows = []
         root = QVBoxLayout(self)
@@ -86,6 +92,11 @@ class VirtualDesktop(QFrame):
         self.window_area = QVBoxLayout()
         self.window_area.setAlignment(Qt.AlignCenter)
         self.wallpaper_layout.addLayout(self.window_area)
+        self.input_status = QLabel("Виртуальный ввод включён")
+        self.input_status.setStyleSheet("color: white; background: rgba(20,30,40,150); padding: 4px;")
+        self.wallpaper_layout.addWidget(self.input_status)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMouseTracking(True)
 
         self.start_menu = QFrame(self.wallpaper)
         self.start_menu.setObjectName("VirtualStartMenu")
@@ -156,6 +167,63 @@ class VirtualDesktop(QFrame):
         self.effect_flash_timer.stop()
         self.effect_hide_timer.stop()
         self.effect_overlay.hide()
+
+    def set_input_option(self, group, option, enabled):
+        if group in self.input_settings and option in self.input_settings[group]:
+            self.input_settings[group][option] = bool(enabled)
+            self.input_status.setText("{}: {} — {}".format(
+                group, option, "включено" if enabled else "отключено"))
+
+    def mouseMoveEvent(self, event):
+        if self.input_settings["Mouse"]["Pointer movement"]:
+            point = event.position().toPoint()
+            self.input_status.setText("Виртуальный указатель: {}, {}".format(point.x(), point.y()))
+        else:
+            self.input_status.setText("Перемещение виртуального указателя отключено")
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        button_map = {Qt.LeftButton: "Left click", Qt.RightButton: "Right click",
+                      Qt.MiddleButton: "Middle click"}
+        option = button_map.get(event.button())
+        if option and not self.input_settings["Mouse"].get(option, True):
+            self.input_status.setText("Виртуальное действие отключено: " + option)
+            event.accept()
+            return
+        if option:
+            self.input_status.setText("Виртуальное действие: " + option)
+        super().mousePressEvent(event)
+
+    def wheelEvent(self, event):
+        if not self.input_settings["Mouse"]["Scroll wheel"]:
+            self.input_status.setText("Виртуальная прокрутка отключена")
+            event.accept()
+            return
+        self.input_status.setText("Виртуальная прокрутка: {}".format(event.angleDelta().y()))
+        super().wheelEvent(event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key == Qt.Key_Control:
+            option = "Ctrl shortcuts"
+        elif key == Qt.Key_Alt:
+            option = "Alt shortcuts"
+        elif key == Qt.Key_Meta:
+            option = "Windows key"
+        elif Qt.Key_F1 <= key <= Qt.Key_F35:
+            option = "Function keys"
+        elif key in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
+                     Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown,
+                     Qt.Key_Insert, Qt.Key_Delete):
+            option = "Navigation keys"
+        else:
+            option = "Typing"
+        if not self.input_settings["Keyboard"].get(option, True):
+            self.input_status.setText("Виртуальная клавиша заблокирована: " + (event.text() or str(key)))
+            event.accept()
+            return
+        self.input_status.setText("Виртуальная клавиша: {}".format(event.text() or key))
+        super().keyPressEvent(event)
 
     def update_clock(self):
         self.clock.setText(datetime.now().strftime("%H:%M\n%d.%m.%Y"))
@@ -410,14 +478,14 @@ class MaltaWindow(QMainWindow):
             for label in ["Pointer movement", "Left click", "Right click", "Middle click", "Scroll wheel"]:
                 cb = QCheckBox("Enable " + label.lower())
                 cb.setChecked(True)
-                cb.stateChanged.connect(lambda state, n=label: self.log(n + ": " + ("enabled" if state else "disabled")))
+                cb.stateChanged.connect(lambda state, n=label: self.set_virtual_input_option("Mouse", n, bool(state)))
                 page.body.addWidget(cb)
         elif name == "Keyboard":
             page.body.addWidget(QLabel("Virtual keyboard settings — host Windows shortcuts are never intercepted."))
             for label in ["Typing", "Ctrl shortcuts", "Alt shortcuts", "Windows key", "Function keys", "Navigation keys"]:
                 cb = QCheckBox("Enable " + label.lower())
                 cb.setChecked(True)
-                cb.stateChanged.connect(lambda state, n=label: self.log(n + ": " + ("enabled" if state else "disabled")))
+                cb.stateChanged.connect(lambda state, n=label: self.set_virtual_input_option("Keyboard", n, bool(state)))
                 page.body.addWidget(cb)
         elif name == "Taskbar & Start":
             for label in ["Taskbar", "Start menu", "Desktop icons", "Task Manager"]:
@@ -646,6 +714,11 @@ class MaltaWindow(QMainWindow):
         if hasattr(self, "event_list"):
             self.event_list.addItem(message)
         self.status.showMessage(message)
+
+    def set_virtual_input_option(self, group, option, enabled):
+        if self.desktop:
+            self.desktop.set_input_option(group, option, enabled)
+        self.log("{} / {}: {}".format(group, option, "включено" if enabled else "отключено"))
 
     def toggle_virtual_component(self, name, enabled):
         if self.desktop:
