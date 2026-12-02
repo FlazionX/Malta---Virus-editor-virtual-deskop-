@@ -296,6 +296,7 @@ class MaltaWindow(QMainWindow):
         self.status.showMessage("Ready  |  Virtual environment stopped")
         root.addWidget(self.status)
         self.apply_style()
+        self.change_language("Русский")
 
     def add_menu(self, root):
         bar = QFrame()
@@ -719,13 +720,37 @@ class MaltaWindow(QMainWindow):
         ru = ["Главная", "Процесс", "Сообщения", "Окна", "Мышь", "Клавиатура",
               "Панель задач и Пуск", "Audio", "Визуальные эффекты", "Таймлайн",
               "Обучение", "Файлы проекта", "Журнал событий", "Настройки"]
-        en = ["Dashboard", "Процесс", "Messages", "Windows", "Mouse", "Keyboard",
+        en = ["Dashboard", "Process", "Messages", "Windows", "Mouse", "Keyboard",
               "Taskbar & Start", "Audio", "Visual Effects", "Timeline",
               "Learning", "Virtual Files", "Event Log", "Settings"]
+        descriptions_ru = [
+            "Обзор рабочего пространства и недавних действий.",
+            "Изолированное виртуальное окружение внутри Malta.",
+            "Создание макетов сообщений и диалоговых окон.",
+            "Создание и просмотр виртуальных окон приложений.",
+            "Настройка мыши внутри виртуального окружения.",
+            "Настройка виртуальной клавиатуры.",
+            "Управление виртуальной панелью задач и меню Пуск.",
+            "Импорт и воспроизведение собственных аудиодорожек.",
+            "Добавление визуальных эффектов в симуляцию.",
+            "Монтаж событий, дорожек и длительности.",
+            "Уроки по созданию безопасных симуляций.",
+            "Управление файлами проекта.",
+            "Просмотр журнала действий.",
+            "Настройки Malta."
+        ]
         for index, label in enumerate(ru if russian else en):
             if index < self.nav.count():
                 glyph = self.nav.item(index).text().split("   ", 1)[0]
                 self.nav.item(index).setText(glyph + "   " + label)
+                page = self.stack.widget(index)
+                if page and page.layout():
+                    heading = page.layout().itemAt(0).widget()
+                    description = page.layout().itemAt(1).widget()
+                    if heading:
+                        heading.setText(label)
+                    if description and russian:
+                        description.setText(descriptions_ru[index])
         self.setWindowTitle("Malta — визуальный симулятор" if russian else "Malta")
         self.status.showMessage("Язык интерфейса: Русский" if russian else "Interface language: English")
 
