@@ -387,49 +387,71 @@ class MaltaWindow(QMainWindow):
             page.body.addWidget(QLabel("Changes apply only to the embedded virtual desktop."))
         elif name == "Audio":
             self.audio_list = QListWidget()
-            self.audio_list.setMinimumHeight(150)
+            self.audio_list.setMinimumHeight(170)
             self.audio_list.currentRowChanged.connect(self.select_audio_track)
-            page.body.addWidget(QLabel("Аудиодорожки"))
+            page.body.addWidget(QLabel("Дорожки проекта"))
             page.body.addWidget(self.audio_list)
             actions = QHBoxLayout()
-            actions.addWidget(self.button("Добавить файлы", self.import_audio))
-            actions.addWidget(self.button("Удалить дорожку", self.remove_audio_track))
+            actions.addWidget(self.button("Добавить аудио", self.import_audio))
+            actions.addWidget(self.button("Удалить", self.remove_audio_track))
+            actions.addWidget(self.button("↑", lambda: self.move_audio_track(-1)))
+            actions.addWidget(self.button("↓", lambda: self.move_audio_track(1)))
             page.body.addLayout(actions)
+
             transport = QHBoxLayout()
-            transport.addWidget(self.button("▶ Воспроизвести", self.play_audio))
+            transport.addWidget(self.button("▶ Воспроизвести всё", self.play_audio))
             transport.addWidget(self.button("Ⅱ Пауза", self.pause_audio))
             transport.addWidget(self.button("■ Стоп", self.stop_audio))
             page.body.addLayout(transport)
-            page.body.addWidget(QLabel("Позиция"))
+
+            page.body.addWidget(QLabel("Позиция выбранной дорожки"))
             self.audio_position = QSlider(Qt.Horizontal)
             self.audio_position.setRange(0, 0)
             self.audio_position.sliderMoved.connect(self.seek_audio)
             page.body.addWidget(self.audio_position)
             self.audio_time = QLabel("00:00 / 00:00")
             page.body.addWidget(self.audio_time)
-            page.body.addWidget(QLabel("Громкость"))
+
+            flags = QHBoxLayout()
+            self.audio_loop = QCheckBox("Повтор")
+            self.audio_mute = QCheckBox("Без звука")
+            self.audio_solo = QCheckBox("Solo")
+            self.audio_mute.toggled.connect(self.set_selected_mute)
+            self.audio_solo.toggled.connect(self.set_selected_solo)
+            flags.addWidget(self.audio_loop)
+            flags.addWidget(self.audio_mute)
+            flags.addWidget(self.audio_solo)
+            flags.addStretch()
+            page.body.addLayout(flags)
+
+            page.body.addWidget(QLabel("Громкость дорожки"))
             self.volume = QSlider(Qt.Horizontal)
             self.volume.setRange(0, 100)
-            self.volume.setValue(80)
+            self.volume.setValue(100)
             self.volume.valueChanged.connect(self.set_audio_volume)
             page.body.addWidget(self.volume)
-            page.body.addWidget(QLabel("Скорость и тон"))
+            page.body.addWidget(QLabel("Общая громкость"))
+            self.master_volume = QSlider(Qt.Horizontal)
+            self.master_volume.setRange(0, 100)
+            self.master_volume.setValue(80)
+            self.master_volume.valueChanged.connect(self.set_master_audio_volume)
+            page.body.addWidget(self.master_volume)
+
+            page.body.addWidget(QLabel("Скорость воспроизведения"))
             self.speed = QSlider(Qt.Horizontal)
             self.speed.setRange(50, 200)
             self.speed.setValue(100)
             self.speed.valueChanged.connect(self.set_audio_speed)
             page.body.addWidget(self.speed)
-            self.speed_label = QLabel("Скорость: 1.00× | Тон меняется вместе со скоростью")
+            self.speed_label = QLabel("Скорость: 1.00×")
             page.body.addWidget(self.speed_label)
-            self.audio_output = QAudioOutput(self)
-            self.audio_output.setVolume(0.8)
-            self.audio_player = QMediaPlayer(self)
-            self.audio_player.setAudioOutput(self.audio_output)
-            self.audio_player.positionChanged.connect(self.update_audio_position)
-            self.audio_player.durationChanged.connect(self.update_audio_duration)
-            self.audio_player.errorOccurred.connect(lambda *args: self.status.showMessage("Ошибка воспроизведения аудио"))
-            self.audio_paths = []
 
+            self.audio_tracks = []
+            self.audio_player = None
+            self.audio_output = None
+            self.audio_track_volumes = []
+            self.audio_track_muted = []
+            self.audio_solo_index = -1
         elif name == "Visual Effects":
             for effect in ["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification"]:
                 page.body.addWidget(self.button("Add " + effect, lambda e=effect: self.add_event(e)))
@@ -464,7 +486,7 @@ class MaltaWindow(QMainWindow):
                 ("2. Virtual desktop", "Open Virtual Desktop. Launch the sample apps, open Start, and test the taskbar. These controls change only the desktop preview embedded in Malta."),
                 ("3. Mouse and keyboard", "Mouse and Keyboard pages describe the simulated input model. They do not capture global input, block real shortcuts or change Windows settings."),
                 ("4. Messages and windows", "Use Messages to prepare a title, text and style. Preview it in the virtual desktop. Use Windows to create a sample application window."),
-                ("5. Audio Studio", "Добавляйте собственные аудиофайлы, выбирайте дорожку, меняйте громкость и скорость. Высота тона следует за скоростью. Imported media remains at its original location."),
+                ("5. Audio Studio", "Импортируйте несколько аудиофайлов и запускайте их одновременно. Для каждой дорожки доступны громкость, Mute и Solo; есть общая громкость, перемотка выбранной дорожки, повтор и скорость. Исходные файлы не перемещаются и не изменяются."),
                 ("6. Timeline", "Choose a track and duration, then add an event. Select an event to remove it or move it up and down. Track and duration are stored in the event label and saved in the project."),
                 ("7. Visual effects", "Add sample visual events such as glitch, flicker, RGB shift or a fake notification. They are scenario markers, not changes to the real desktop."),
                 ("8. Save and reset", "Save your .vlp project before testing. Emergency Reset restores the embedded desktop. It does not affect the host operating system."),
@@ -639,76 +661,228 @@ class MaltaWindow(QMainWindow):
         self.desktop.show_simulated_message(title, message, kind)
         self.log("Virtual message previewed: " + title)
 
+    def _selected_audio_index(self):
+        return self.audio_list.currentRow() if hasattr(self, "audio_list") else -1
+
+    def _selected_audio_player(self):
+        index = self._selected_audio_index()
+        if 0 <= index < len(self.audio_tracks):
+            return self.audio_tracks[index]["player"]
+        return None
+
+    def _refresh_audio_labels(self):
+        if not hasattr(self, "audio_list"):
+            return
+        current = self.audio_list.currentRow()
+        self.audio_list.blockSignals(True)
+        self.audio_list.clear()
+        for index, track in enumerate(self.audio_tracks):
+            flags = []
+            if self.audio_track_muted[index]:
+                flags.append("MUTE")
+            if self.audio_solo_index == index:
+                flags.append("SOLO")
+            suffix = "  [" + ", ".join(flags) + "]" if flags else ""
+            item = QListWidgetItem(track["name"] + suffix)
+            item.setToolTip(track["path"])
+            self.audio_list.addItem(item)
+        if self.audio_tracks:
+            self.audio_list.setCurrentRow(max(0, min(current, len(self.audio_tracks) - 1)))
+        self.audio_list.blockSignals(False)
+        self._sync_audio_track_controls()
+
+    def _sync_audio_track_controls(self):
+        index = self._selected_audio_index()
+        valid = 0 <= index < len(self.audio_tracks)
+        for control in (self.volume, self.audio_mute, self.audio_solo):
+            control.setEnabled(valid)
+        if not valid:
+            self.audio_position.setRange(0, 0)
+            self.audio_time.setText("00:00 / 00:00")
+            return
+        self.volume.blockSignals(True)
+        self.volume.setValue(self.audio_track_volumes[index])
+        self.volume.blockSignals(False)
+        self.audio_mute.blockSignals(True)
+        self.audio_mute.setChecked(self.audio_track_muted[index])
+        self.audio_mute.blockSignals(False)
+        self.audio_solo.blockSignals(True)
+        self.audio_solo.setChecked(self.audio_solo_index == index)
+        self.audio_solo.blockSignals(False)
+        player = self.audio_tracks[index]["player"]
+        self.audio_position.setRange(0, max(0, player.duration()))
+        self.audio_position.setValue(player.position())
+        self.audio_time.setText("{} / {}".format(
+            self.format_time(player.position()), self.format_time(player.duration())))
+        self.audio_player = player
+        self.audio_output = self.audio_tracks[index]["output"]
+
+    def _apply_audio_mix(self):
+        master = self.master_volume.value() / 100.0 if hasattr(self, "master_volume") else 0.8
+        for index, track in enumerate(getattr(self, "audio_tracks", [])):
+            muted = self.audio_track_muted[index]
+            if self.audio_solo_index >= 0 and index != self.audio_solo_index:
+                muted = True
+            level = 0.0 if muted else (self.audio_track_volumes[index] / 100.0) * master
+            track["output"].setVolume(max(0.0, min(1.0, level)))
+
     def import_audio(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Добавить аудиофайлы", "", "Аудио (*.mp3 *.wav *.ogg *.flac)")
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Добавить аудиофайлы", "",
+            "Аудио (*.mp3 *.wav *.ogg *.flac *.m4a *.aac *.wma)")
         if not paths:
             return
+        added = 0
         for path in paths:
-            item = QListWidgetItem(path.replace("\\\\", "/").split("/")[-1])
-            item.setData(Qt.UserRole, path)
-            self.audio_list.addItem(item)
-            self.add_timeline_item("Audio: " + item.text(), "Audio", 10)
-        if self.audio_list.count():
-            self.audio_list.setCurrentRow(self.audio_list.count() - 1)
+            name = os.path.basename(path)
+            output = QAudioOutput(self)
+            player = QMediaPlayer(self)
+            player.setAudioOutput(output)
+            player.setSource(QUrl.fromLocalFile(path))
+            player.setPlaybackRate(self.speed.value() / 100.0)
+            player.positionChanged.connect(
+                lambda position, p=player: self.update_audio_position(position)
+                if p is self._selected_audio_player() else None)
+            player.durationChanged.connect(
+                lambda duration, p=player: self.update_audio_duration(duration)
+                if p is self._selected_audio_player() else None)
+            player.errorOccurred.connect(
+                lambda error, message, n=name: self.status.showMessage(
+                    "Ошибка аудио «{}»: {}".format(n, message)))
+            player.mediaStatusChanged.connect(
+                lambda status, p=player: self._handle_audio_status(p, status))
+            self.audio_tracks.append({
+                "name": name, "path": path, "player": player, "output": output
+            })
+            self.audio_track_volumes.append(100)
+            self.audio_track_muted.append(False)
+            added += 1
+        self._refresh_audio_labels()
+        if self.audio_tracks:
+            self.audio_list.setCurrentRow(len(self.audio_tracks) - added)
+        self._apply_audio_mix()
+        self.log("Добавлено аудиодорожек: {}".format(added))
+
+    def _handle_audio_status(self, player, media_status):
+        if media_status == QMediaPlayer.EndOfMedia and self.audio_loop.isChecked():
+            player.setPosition(0)
+            player.play()
 
     def select_audio_track(self, row):
-        if row < 0 or not hasattr(self, "audio_player"):
+        if row < 0 or row >= len(self.audio_tracks):
+            self.audio_player = None
+            self.audio_output = None
+            self._sync_audio_track_controls()
             return
-        path = self.audio_list.item(row).data(Qt.UserRole)
-        if path:
-            self.audio_player.stop()
-            self.audio_player.setSource(QUrl.fromLocalFile(path))
-            self.audio_position.setValue(0)
-            self.audio_time.setText("00:00 / 00:00")
+        self.audio_player = self.audio_tracks[row]["player"]
+        self.audio_output = self.audio_tracks[row]["output"]
+        self._sync_audio_track_controls()
 
     def play_audio(self):
-        if self.audio_list.currentRow() < 0 and self.audio_list.count():
-            self.audio_list.setCurrentRow(0)
-        if self.audio_list.currentRow() < 0:
+        if not self.audio_tracks:
             self.status.showMessage("Сначала добавьте аудиофайл")
             return
-        self.audio_player.play()
+        for track in self.audio_tracks:
+            player = track["player"]
+            if player.playbackState() != QMediaPlayer.PlayingState:
+                player.play()
+        self.status.showMessage("Воспроизведение аудиомикса")
 
     def pause_audio(self):
-        self.audio_player.pause()
+        for track in self.audio_tracks:
+            track["player"].pause()
 
     def stop_audio(self):
-        self.audio_player.stop()
-        self.audio_position.setValue(0)
+        for track in self.audio_tracks:
+            track["player"].stop()
+            track["player"].setPosition(0)
+        self._sync_audio_track_controls()
 
     def remove_audio_track(self):
-        row = self.audio_list.currentRow()
-        if row < 0:
+        index = self._selected_audio_index()
+        if index < 0 or index >= len(self.audio_tracks):
             return
-        self.audio_player.stop()
-        self.audio_list.takeItem(row)
-        if self.audio_list.count():
-            self.audio_list.setCurrentRow(min(row, self.audio_list.count() - 1))
-        else:
-            self.audio_player.setSource(QUrl())
+        track = self.audio_tracks.pop(index)
+        track["player"].stop()
+        track["player"].deleteLater()
+        track["output"].deleteLater()
+        self.audio_track_volumes.pop(index)
+        self.audio_track_muted.pop(index)
+        if self.audio_solo_index == index:
+            self.audio_solo_index = -1
+        elif self.audio_solo_index > index:
+            self.audio_solo_index -= 1
+        self._refresh_audio_labels()
+        self._apply_audio_mix()
+        self.log("Аудиодорожка удалена")
+
+    def move_audio_track(self, offset):
+        index = self._selected_audio_index()
+        target = index + offset
+        if index < 0 or target < 0 or target >= len(self.audio_tracks):
+            return
+        for collection in (self.audio_tracks, self.audio_track_volumes, self.audio_track_muted):
+            collection[index], collection[target] = collection[target], collection[index]
+        if self.audio_solo_index == index:
+            self.audio_solo_index = target
+        elif self.audio_solo_index == target:
+            self.audio_solo_index = index
+        self._refresh_audio_labels()
+        self.audio_list.setCurrentRow(target)
+        self._apply_audio_mix()
+
+    def set_selected_mute(self, muted):
+        index = self._selected_audio_index()
+        if 0 <= index < len(self.audio_track_muted):
+            self.audio_track_muted[index] = bool(muted)
+            self._refresh_audio_labels()
+            self._apply_audio_mix()
+
+    def set_selected_solo(self, solo):
+        index = self._selected_audio_index()
+        if index < 0:
+            return
+        self.audio_solo_index = index if solo else -1
+        self._refresh_audio_labels()
+        self._apply_audio_mix()
 
     def set_audio_volume(self, value):
-        if hasattr(self, "audio_output"):
-            self.audio_output.setVolume(value / 100.0)
+        index = self._selected_audio_index()
+        if 0 <= index < len(self.audio_track_volumes):
+            self.audio_track_volumes[index] = value
+            self._apply_audio_mix()
+
+    def set_master_audio_volume(self, value):
+        self._apply_audio_mix()
 
     def set_audio_speed(self, value):
         rate = value / 100.0
-        if hasattr(self, "audio_player"):
-            self.audio_player.setPlaybackRate(rate)
+        for track in getattr(self, "audio_tracks", []):
+            track["player"].setPlaybackRate(rate)
         if hasattr(self, "speed_label"):
-            self.speed_label.setText("Скорость: {:.2f}× | Тон меняется вместе со скоростью".format(rate))
+            self.speed_label.setText("Скорость: {:.2f}×".format(rate))
 
     def seek_audio(self, position):
-        self.audio_player.setPosition(position)
+        player = self._selected_audio_player()
+        if player:
+            player.setPosition(position)
 
     def update_audio_position(self, position):
+        player = self._selected_audio_player()
+        if not player:
+            return
         if not self.audio_position.isSliderDown():
             self.audio_position.setValue(position)
-        self.audio_time.setText("{} / {}".format(self.format_time(position), self.format_time(self.audio_player.duration())))
+        self.audio_time.setText("{} / {}".format(
+            self.format_time(position), self.format_time(player.duration())))
 
     def update_audio_duration(self, duration):
+        player = self._selected_audio_player()
+        if not player:
+            return
         self.audio_position.setRange(0, max(0, duration))
-        self.audio_time.setText("{} / {}".format(self.format_time(self.audio_player.position()), self.format_time(duration)))
+        self.audio_time.setText("{} / {}".format(
+            self.format_time(player.position()), self.format_time(duration)))
 
     @staticmethod
     def format_time(milliseconds):
