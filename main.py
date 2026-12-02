@@ -262,12 +262,42 @@ class VirtualDesktop(QFrame):
         header.addStretch()
         header.addWidget(close)
         layout.addLayout(header)
-        content = QLabel(name + "\n\nSimulated application inside Malta.")
-        content.setAlignment(Qt.AlignCenter)
+
+        if name == "File Explorer":
+            content = QListWidget()
+            for entry in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"]:
+                content.addItem("📁  " + entry)
+            content.itemDoubleClicked.connect(
+                lambda item: self.notice("Virtual folder: " + item.text()))
+        elif name == "Notepad":
+            content = QTextEdit()
+            content.setPlaceholderText("Введите текст виртуальной заметки...")
+        elif name == "Task Manager":
+            content = QListWidget()
+            for process, cpu, memory in [
+                ("Malta Desktop", "2%", "84 MB"),
+                ("Virtual Explorer", "1%", "42 MB"),
+                ("Virtual Notepad", "0%", "18 MB"),
+                ("Virtual Runtime", "3%", "96 MB"),
+            ]:
+                content.addItem("{}     CPU {}     RAM {}".format(process, cpu, memory))
+        elif name == "Settings":
+            content = QLabel("Виртуальные настройки\n\nРабочий стол: Malta\nРежим: изолированный")
+            content.setAlignment(Qt.AlignCenter)
+        else:
+            content = QLabel(name + "\n\nПриложение запущено внутри виртуального процесса Malta.")
+            content.setAlignment(Qt.AlignCenter)
         layout.addWidget(content, 1)
+
+        task_button = QPushButton(name)
+        task_button.setMaximumWidth(150)
+        task_button.clicked.connect(lambda checked=False, p=panel: p.raise_())
+        self.running_apps.addWidget(task_button)
+        panel.destroyed.connect(task_button.deleteLater)
         self.window_area.addWidget(panel)
         self.windows.append(panel)
-        self.notice("Opened virtual app: " + name)
+        panel.setFocus()
+        self.notice("Открыто виртуальное приложение: " + name)
 
     def show_simulated_message(self, title, message, kind):
         panel = QFrame()
