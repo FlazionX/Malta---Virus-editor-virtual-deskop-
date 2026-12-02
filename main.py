@@ -660,8 +660,15 @@ class MaltaWindow(QMainWindow):
             page.body.addWidget(self.learning_text)
             page.body.addWidget(self.button("Open Timeline lesson", lambda: self.select_tool("Timeline")))
         elif name == "Virtual Files":
-            page.body.addWidget(QLabel("Virtual files belong to the Malta project and do not change real Windows files."))
-            page.body.addWidget(self.button("Create virtual file", self.create_virtual_file))
+            page.body.addWidget(QLabel("Файлы принадлежат проекту Malta и не создают файлы в Windows."))
+            self.virtual_file_list = QListWidget()
+            self.virtual_file_list.setMinimumHeight(220)
+            page.body.addWidget(self.virtual_file_list)
+            file_actions = QHBoxLayout()
+            file_actions.addWidget(self.button("Создать", self.create_virtual_file))
+            file_actions.addWidget(self.button("Переименовать", self.rename_virtual_file))
+            file_actions.addWidget(self.button("Удалить", self.delete_virtual_file))
+            page.body.addLayout(file_actions)
         elif name == "Event Log":
             self.event_list = QListWidget()
             page.body.addWidget(self.event_list)
@@ -1287,12 +1294,28 @@ class MaltaWindow(QMainWindow):
         self.status.showMessage("Язык интерфейса: Русский" if russian else "Interface language: English")
 
     def create_virtual_file(self):
-        name, ok = QInputDialog.getText(self, "New virtual file", "File name:")
+        name, ok = QInputDialog.getText(self, "Новый виртуальный файл", "Имя файла:")
         if ok and name.strip():
-            self.log("Virtual file created: " + name.strip())
+            self.virtual_file_list.addItem(name.strip())
+            self.log("Создан виртуальный файл: " + name.strip())
 
-    def project_action(self, action):
-        self.menu_action(action)
+    def rename_virtual_file(self):
+        item = self.virtual_file_list.currentItem()
+        if not item:
+            return
+        name, ok = QInputDialog.getText(
+            self, "Переименовать файл", "Новое имя:", text=item.text())
+        if ok and name.strip():
+            old_name = item.text()
+            item.setText(name.strip())
+            self.log("Виртуальный файл переименован: {} → {}".format(old_name, name.strip()))
+
+    def delete_virtual_file(self):
+        row = self.virtual_file_list.currentRow()
+        if row < 0:
+            return
+        item = self.virtual_file_list.takeItem(row)
+        self.log("Удалён виртуальный файл: " + item.text())
 
     def clear_log(self):
         self.event_log.clear()
@@ -1324,6 +1347,7 @@ class MaltaWindow(QMainWindow):
                 self._push_timeline_undo()
                 self.timeline_list.clear()
                 self._clear_audio_tracks()
+                self.virtual_file_list.clear()
                 self.project_name = name.strip()
                 self.project_label.setText(self.project_name)
                 self.status.showMessage("Created project: " + self.project_name)
@@ -1345,6 +1369,7 @@ class MaltaWindow(QMainWindow):
                           "data": self.timeline_list.item(i).data(Qt.UserRole) or {}}
                          for i in range(self.timeline_list.count())],
             "events": self.event_log,
+            "virtual_files": [self.virtual_file_list.item(i).text() for i in range(self.virtual_file_list.count())],
             "audio": {
                 "tracks": [{"path": track["path"], "volume": self.audio_track_volumes[i],
                             "muted": self.audio_track_muted[i]}
@@ -1371,6 +1396,8 @@ class MaltaWindow(QMainWindow):
             with open(path, "r", encoding="utf-8") as file:
                 data = json.load(file)
             self.project_name = data.get("project", "Imported project")
+            self.virtual_file_list.clear()
+            self.virtual_file_list.addItems(data.get("virtual_files", []))
             self.project_label.setText(self.project_name)
             self.timeline_list.clear()
             for entry in data.get("timeline", []):
