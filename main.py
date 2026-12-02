@@ -117,10 +117,45 @@ class VirtualDesktop(QFrame):
         task.addWidget(self.clock)
         root.addWidget(self.wallpaper, 1)
         root.addWidget(self.taskbar)
+        self.effect_overlay = QLabel(self)
+        self.effect_overlay.setObjectName("EffectOverlay")
+        self.effect_overlay.setAlignment(Qt.AlignCenter)
+        self.effect_overlay.setWordWrap(True)
+        self.effect_overlay.hide()
+        self.effect_flash_timer = QTimer(self)
+        self.effect_flash_timer.timeout.connect(self._flash_effect_overlay)
+        self.effect_hide_timer = QTimer(self)
+        self.effect_hide_timer.setSingleShot(True)
+        self.effect_hide_timer.timeout.connect(self.stop_effect_preview)
+        self.effect_flash_state = True
         self.clock_timer = QTimer(self)
         self.clock_timer.timeout.connect(self.update_clock)
         self.clock_timer.start(1000)
         self.update_clock()
+
+    def preview_effect(self, effect, duration=5, intensity=50):
+        self.effect_flash_timer.stop()
+        self.effect_flash_state = True
+        self.effect_overlay.setText("{}\nИнтенсивность: {}%".format(effect, intensity))
+        self.effect_overlay.setStyleSheet(
+            "QLabel { background: rgba(20, 24, 30, 210); color: white; "
+            "border: 2px solid #d5dce2; padding: 24px; font-size: 16pt; font-weight: 600; }")
+        self.effect_overlay.setGeometry(self.rect().adjusted(35, 35, -35, -35))
+        self.effect_overlay.show()
+        self.effect_overlay.raise_()
+        if effect in ("Screen flicker", "Screen glitch", "RGB shift"):
+            self.effect_flash_timer.start(max(70, 260 - int(intensity * 1.5)))
+        self.effect_hide_timer.start(max(1, int(duration)) * 1000)
+        self.notice("Preview effect: " + effect)
+
+    def _flash_effect_overlay(self):
+        self.effect_flash_state = not self.effect_flash_state
+        self.effect_overlay.setVisible(self.effect_flash_state)
+
+    def stop_effect_preview(self):
+        self.effect_flash_timer.stop()
+        self.effect_hide_timer.stop()
+        self.effect_overlay.hide()
 
     def update_clock(self):
         self.clock.setText(datetime.now().strftime("%H:%M\n%d.%m.%Y"))
@@ -292,6 +327,11 @@ class MaltaWindow(QMainWindow):
         self.nav.setCurrentRow(0)
 
         self.timeline = self.build_timeline()
+        self.timeline_timer = QTimer(self)
+        self.timeline_timer.setSingleShot(True)
+        self.timeline_timer.timeout.connect(self._advance_timeline)
+        self.timeline_playing = False
+        self.timeline_remaining_ms = 0
         root.addWidget(self.timeline)
         self.status = QStatusBar()
         self.status.showMessage("Ready  |  Virtual environment stopped")
@@ -454,8 +494,25 @@ class MaltaWindow(QMainWindow):
             self.audio_track_muted = []
             self.audio_solo_index = -1
         elif name == "Visual Effects":
-            for effect in ["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification"]:
-                page.body.addWidget(self.button("Add " + effect, lambda e=effect: self.add_event(e)))
+            page.body.addWidget(QLabel("Эффекты показываются только внутри окна виртуального процесса."))
+            self.effect_choice = QComboBox()
+            self.effect_choice.addItems(["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification"])
+            page.body.addWidget(QLabel("Эффект"))
+            page.body.addWidget(self.effect_choice)
+            self.effect_intensity = QSpinBox()
+            self.effect_intensity.setRange(1, 100)
+            self.effect_intensity.setValue(55)
+            self.effect_intensity.setSuffix(" %")
+            page.body.addWidget(QLabel("Интенсивность"))
+            page.body.addWidget(self.effect_intensity)
+            self.effect_duration = QSpinBox()
+            self.effect_duration.setRange(1, 120)
+            self.effect_duration.setValue(5)
+            self.effect_duration.setSuffix(" сек")
+            page.body.addWidget(QLabel("Длительность"))
+            page.body.addWidget(self.effect_duration)
+            page.body.addWidget(self.button("Предпросмотр эффекта", self.preview_selected_effect))
+            page.body.addWidget(self.button("Добавить в таймлайн", self.add_selected_effect_to_timeline))
         elif name == "Timeline":
             page.body.addWidget(QLabel("Build a sequence from tracks. Select an event to edit or move it."))
             controls = QHBoxLayout()
@@ -477,7 +534,14 @@ class MaltaWindow(QMainWindow):
             actions.addWidget(self.button("Move up", lambda: self.move_timeline_event(-1)))
             actions.addWidget(self.button("Move down", lambda: self.move_timeline_event(1)))
             page.body.addLayout(actions)
-            page.body.addWidget(QLabel("Tip: import sound in Audio Studio, then add an Audio event here."))
+            playback = QHBoxLayout()
+            playback.addWidget(self.button("▶ Запустить сценарий", self.play_timeline))
+            playback.addWidget(self.button("Ⅱ Пауза", self.pause_timeline))
+            playback.addWidget(self.button("■ Остановить", self.stop_timeline))
+            page.body.addLayout(playback)
+            self.timeline_play_status = QLabel("Сценарий остановлен")
+            page.body.addWidget(self.timeline_play_status)
+            page.body.addWidget(QLabel("События выполняются по очереди в изолированном виртуальном процессе."))
         elif name == "Learning":
             self.learning_text = QTextEdit()
             self.learning_text.setReadOnly(True)
@@ -595,8 +659,113 @@ class MaltaWindow(QMainWindow):
         else:
             self.status.showMessage("Open the virtual desktop first")
 
+    def preview_selected_effect(self):
+        if not self.desktop:
+            self.select_tool("Процесс")
+        effect = self.effect_choice.currentText()
+        self.desktop.preview_effect(effect, self.effect_duration.value(), self.effect_intensity.value())
+        self.log("Предпросмотр эффекта: " + effect)
+
+    def add_selected_effect_to_timeline(self):
+        effect = self.effect_choice.currentText()
+        self.add_timeline_item(effect, "Effects", self.effect_duration.value())
+
+    def play_timeline(self):
+        if self.timeline_list.count() == 0:
+            self.status.showMessage("Сначала добавьте события в таймлайн")
+            return
+        if self.timeline_timer.isActive():
+            return
+        self.timeline_playing = True
+        if self.timeline_remaining_ms > 0:
+            self.timeline_timer.start(self.timeline_remaining_ms)
+            self.timeline_play_status.setText("Сценарий продолжается")
+            return
+        row = self.timeline_list.currentRow()
+        if row < 0:
+            row = 0
+        self.timeline_list.setCurrentRow(row)
+        self._run_timeline_event(row)
+
+    def pause_timeline(self):
+        if self.timeline_timer.isActive():
+            self.timeline_remaining_ms = max(0, self.timeline_timer.remainingTime())
+            self.timeline_timer.stop()
+        self.timeline_playing = False
+        if hasattr(self, "timeline_play_status"):
+            self.timeline_play_status.setText("Сценарий на паузе")
+
+    def stop_timeline(self):
+        self.timeline_timer.stop()
+        self.timeline_playing = False
+        self.timeline_remaining_ms = 0
+        if self.desktop:
+            self.desktop.stop_effect_preview()
+        if hasattr(self, "timeline_play_status"):
+            self.timeline_play_status.setText("Сценарий остановлен")
+        self.status.showMessage("Воспроизведение сценария остановлено")
+
+    def _run_timeline_event(self, row):
+        if not self.timeline_playing or row < 0 or row >= self.timeline_list.count():
+            self.stop_timeline()
+            return
+        item = self.timeline_list.item(row)
+        data = item.data(Qt.UserRole) or {}
+        name = data.get("name", "Event")
+        track = data.get("track", "Effects")
+        duration = max(1, int(data.get("duration", 5)))
+        if not self.desktop:
+            self.select_tool("Процесс")
+        if track == "Effects":
+            self.desktop.preview_effect(name, duration, getattr(self, "effect_intensity", None).value()
+                                        if hasattr(self, "effect_intensity") else 55)
+        elif track == "Messages":
+            self.desktop.show_simulated_message(name, "Событие из таймлайна Malta", "Information")
+        elif track == "Desktop":
+            self.desktop.open_app(name)
+        elif track == "Audio":
+            matching = [t for t in getattr(self, "audio_tracks", [])
+                        if t["name"] in name or name.endswith(t["name"])]
+            if matching:
+                for track_data in matching:
+                    track_data["player"].play()
+            else:
+                self.play_audio()
+        self.timeline_remaining_ms = duration * 1000
+        self.timeline_timer.start(self.timeline_remaining_ms)
+        if hasattr(self, "timeline_play_status"):
+            self.timeline_play_status.setText(
+                "Событие {} из {}: {} ({} сек)".format(
+                    row + 1, self.timeline_list.count(), name, duration))
+        self.status.showMessage("Сценарий: " + name)
+
+    def _advance_timeline(self):
+        if not self.timeline_playing:
+            return
+        next_row = self.timeline_list.currentRow() + 1
+        self.timeline_remaining_ms = 0
+        if next_row >= self.timeline_list.count():
+            self.stop_timeline()
+            if hasattr(self, "timeline_play_status"):
+                self.timeline_play_status.setText("Сценарий завершён")
+            return
+        self.timeline_list.setCurrentRow(next_row)
+        self._run_timeline_event(next_row)
+
     def add_event(self, name):
         self.add_timeline_item(name, "Effects", 5)
+
+    def refresh_timeline_labels(self):
+        elapsed = 0
+        for index in range(self.timeline_list.count()):
+            item = self.timeline_list.item(index)
+            data = item.data(Qt.UserRole) or {}
+            duration = max(1, int(data.get("duration", 5)))
+            minutes, seconds = divmod(elapsed, 60)
+            item.setText("{:02d}  |  {:02d}:{:02d}  |  {:<9} | {:>3}s | {}".format(
+                index + 1, minutes, seconds, data.get("track", "Effects"),
+                duration, data.get("name", "Event")))
+            elapsed += duration
 
     def add_timeline_item(self, name, track, duration):
         index = self.timeline_list.count()
@@ -605,6 +774,7 @@ class MaltaWindow(QMainWindow):
         item.setData(Qt.UserRole, {"name": name, "track": track, "duration": duration})
         self.timeline_list.addItem(item)
         self.timeline_list.setCurrentItem(item)
+        self.refresh_timeline_labels()
         self.log("Timeline event added: " + name)
 
     def add_timeline_event(self):
@@ -634,6 +804,7 @@ class MaltaWindow(QMainWindow):
         item.setData(Qt.UserRole, data)
         item.setText("{:02d}  |  {:02d}:00  |  {:<9} | {:>3}s | {}".format(
             row + 1, row * 3, track, duration, name))
+        self.refresh_timeline_labels()
         self.log("Timeline event updated: " + name)
 
     def remove_timeline_event(self):
@@ -641,6 +812,7 @@ class MaltaWindow(QMainWindow):
         if row < 0:
             return
         item = self.timeline_list.takeItem(row)
+        self.refresh_timeline_labels()
         self.log("Timeline event removed: " + item.text())
 
     def move_timeline_event(self, offset):
@@ -651,6 +823,7 @@ class MaltaWindow(QMainWindow):
         item = self.timeline_list.takeItem(row)
         self.timeline_list.insertItem(target, item)
         self.timeline_list.setCurrentRow(target)
+        self.refresh_timeline_labels()
         self.log("Timeline event reordered")
 
     def preview_message(self):
@@ -1002,6 +1175,7 @@ class MaltaWindow(QMainWindow):
                 else:
                     self.timeline_list.addItem(str(entry))
             self.event_log = data.get("events", [])
+            self.refresh_timeline_labels()
             self.status.showMessage("Project opened: " + path)
         except (OSError, ValueError) as exc:
             QMessageBox.critical(self, "Open error", str(exc))
@@ -1036,6 +1210,7 @@ class MaltaWindow(QMainWindow):
             QSlider::handle:horizontal { background: #4388b8; width: 13px; margin: -5px 0; border: 1px solid #28638f; }
             QStatusBar { background: #eeeeee; border-top: 1px solid #c7c7c7; }
             #VirtualDesktop { border: 1px solid #9baab5; }
+            #EffectOverlay { border-radius: 4px; }
             #Wallpaper { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #397ba1, stop:1 #78a6b7); }
             #VirtualTaskbar { background: #263746; border-top: 1px solid #172633; }
             #VirtualStartButton { background: transparent; color: white; font-size: 18pt; border: none; }
