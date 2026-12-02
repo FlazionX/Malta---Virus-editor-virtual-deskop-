@@ -4,13 +4,13 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PySide6.QtGui import QAction, QFont
+from PySide6.QtGui import QAction, QFont, QColor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QHBoxLayout, QVBoxLayout, QGridLayout, QSplitter, QListWidget,
     QListWidgetItem, QStackedWidget, QLineEdit, QTextEdit, QComboBox,
     QCheckBox, QSlider, QToolButton, QMenu, QFileDialog, QMessageBox,
-    QStatusBar, QInputDialog, QSpinBox, QColorDialog
+    QStatusBar, QInputDialog, QSpinBox, QColorDialog, QFontComboBox
 )
 
 APP_NAME = "Malta"
@@ -170,7 +170,7 @@ class VirtualDesktop(QFrame):
         self.effect_hide_timer.start(max(1, int(duration)) * 1000)
         self.notice("Preview effect: " + effect)
 
-    def show_text_clip(self, text, frame_style="Classic", duration=4):
+    def show_text_clip(self, text, frame_style="Classic", duration=4, font_family="Segoe UI", font_size=17, text_color=None, background_color=None, border_color=None, border_width=3):
         styles = {
             "Classic": ("#f2f2f2", "#202020", "#777777"),
             "Blue Panel": ("#24577d", "#ffffff", "#163b58"),
@@ -181,11 +181,14 @@ class VirtualDesktop(QFrame):
             "Neon": ("#24143b", "#f5eaff", "#b77cff"),
         }
         background, foreground, border = styles.get(frame_style, styles["Classic"])
+        background = background_color or background
+        foreground = text_color or foreground
+        border = border_color or border
         self.text_clip_label.setText(text)
+        self.text_clip_label.setFont(QFont(font_family or "Segoe UI", max(8, min(72, int(font_size))), QFont.DemiBold))
         self.text_clip_label.setStyleSheet(
-            "QLabel { background: %s; color: %s; border: 3px solid %s; "
-            "padding: 18px 28px; font-size: 17pt; font-weight: 600; }" %
-            (background, foreground, border))
+            "QLabel { background: %s; color: %s; border: %dpx solid %s; padding: 18px 28px; }" %
+            (background, foreground, max(0, min(12, int(border_width))), border))
         width = min(max(300, self.width() - 140), 760)
         self.text_clip_label.setGeometry((self.width() - width) // 2,
                                          max(24, self.height() // 5), width, 125)
@@ -539,6 +542,36 @@ class MaltaWindow(QMainWindow):
             self.text_frame = QComboBox()
             self.text_frame.addItems(["Classic", "Blue Panel", "Warning", "Dark Glass", "Red Alert", "Terminal", "Neon"])
             page.body.addWidget(self.text_frame)
+            page.body.addWidget(QLabel("Шрифт и оформление"))
+            font_row = QHBoxLayout()
+            self.text_font = QFontComboBox()
+            self.text_font.setCurrentFont(QFont("Segoe UI"))
+            self.text_font_size = QSpinBox()
+            self.text_font_size.setRange(8, 72)
+            self.text_font_size.setValue(17)
+            self.text_font_size.setSuffix(" pt")
+            font_row.addWidget(self.text_font, 1)
+            font_row.addWidget(self.text_font_size)
+            page.body.addLayout(font_row)
+            color_row = QHBoxLayout()
+            self.text_color = "#ffffff"
+            self.text_background = ""
+            self.text_border_color = ""
+            self.text_border_width = QSpinBox()
+            self.text_border_width.setRange(0, 12)
+            self.text_border_width.setValue(3)
+            self.text_border_width.setSuffix(" px")
+            self.text_color_button = self.button("Цвет текста", lambda: self.choose_text_color("text"))
+            self.text_bg_button = self.button("Фон", lambda: self.choose_text_color("background"))
+            self.text_border_button = self.button("Обводка", lambda: self.choose_text_color("border"))
+            color_row.addWidget(self.text_color_button)
+            color_row.addWidget(self.text_bg_button)
+            color_row.addWidget(self.text_border_button)
+            page.body.addLayout(color_row)
+            border_row = QHBoxLayout()
+            border_row.addWidget(QLabel("Толщина рамки"))
+            border_row.addWidget(self.text_border_width)
+            page.body.addLayout(border_row)
             timing = QHBoxLayout()
             self.text_start = QSpinBox()
             self.text_start.setRange(0, 3600)
@@ -963,8 +996,10 @@ class MaltaWindow(QMainWindow):
                 clip_text = data.get("text", name)
                 frame = data.get("frame", "Classic")
                 clip_duration = max(1, int(data.get("clip_duration", duration)))
-                QTimer.singleShot(delay * 1000, lambda t=clip_text, f=frame, d=clip_duration, r=row:
-                                  self.desktop.show_text_clip(t, f, d)
+                style = {key: data[key] for key in ("font_family", "font_size", "text_color",
+                         "background_color", "border_color", "border_width") if key in data}
+                QTimer.singleShot(delay * 1000, lambda t=clip_text, f=frame, d=clip_duration, st=style, r=row:
+                                  self.desktop.show_text_clip(t, f, d, **st)
                                   if self.timeline_playing and self.timeline_list.currentRow() == r else None)
             else:
                 self.desktop.show_simulated_message(name, "Событие из таймлайна Malta", "Information")
@@ -1010,7 +1045,9 @@ class MaltaWindow(QMainWindow):
                 "name": data.get("name", "Event"),
                 "track": data.get("track", "Effects"),
                 "duration": int(data.get("duration", 5)),
-                **{key: data[key] for key in ("text_clip", "text", "frame", "start_time", "clip_duration") if key in data},
+                **{key: data[key] for key in ("text_clip", "text", "frame", "start_time", "clip_duration",
+                   "font_family", "font_size", "text_color", "background_color", "border_color",
+                   "border_width") if key in data},
             })
         return snapshot
 
@@ -1028,6 +1065,7 @@ class MaltaWindow(QMainWindow):
                 data.get("track", "Effects"),
                 int(data.get("duration", 5)),
                 record_undo=False)
+            self.timeline_list.item(self.timeline_list.count() - 1).setData(Qt.UserRole, dict(data))
         self.refresh_timeline_labels()
 
     def undo_timeline(self):
@@ -1124,6 +1162,33 @@ class MaltaWindow(QMainWindow):
         self.refresh_timeline_labels()
         self.log("Timeline event reordered")
 
+    def choose_text_color(self, target):
+        current = {"text": self.text_color, "background": self.text_background or "#202020",
+                   "border": self.text_border_color or "#777777"}[target]
+        color = QColorDialog.getColor(QColor(current), self, "Выберите цвет")
+        if not color.isValid():
+            return
+        value = color.name()
+        if target == "text":
+            self.text_color = value
+            self.text_color_button.setStyleSheet("background: %s; color: white;" % value)
+        elif target == "background":
+            self.text_background = value
+            self.text_bg_button.setStyleSheet("background: %s; color: white;" % value)
+        else:
+            self.text_border_color = value
+            self.text_border_button.setStyleSheet("background: %s; color: white;" % value)
+
+    def _text_clip_style(self):
+        return {
+            "font_family": self.text_font.currentFont().family(),
+            "font_size": self.text_font_size.value(),
+            "text_color": self.text_color,
+            "background_color": self.text_background,
+            "border_color": self.text_border_color,
+            "border_width": self.text_border_width.value(),
+        }
+
     def preview_text_clip(self):
         text = self.msg_text.toPlainText().strip()
         if not text:
@@ -1131,8 +1196,8 @@ class MaltaWindow(QMainWindow):
             return
         if not self.desktop:
             self.select_tool("Процесс")
-        self.desktop.show_text_clip(text, self.text_frame.currentText(), self.text_duration.value())
-        self.log("Предпросмотр текстового клипа: " + self.text_frame.currentText())
+        self.desktop.show_text_clip(text, self.text_frame.currentText(), self.text_duration.value(), **self._text_clip_style())
+        self.log("Предпросмотр текстовой рамки: " + self.text_frame.currentText())
 
     def add_text_clip_to_timeline(self):
         text = self.msg_text.toPlainText().strip()
@@ -1146,7 +1211,7 @@ class MaltaWindow(QMainWindow):
         item = self.timeline_list.currentItem()
         data = item.data(Qt.UserRole) or {}
         data.update({"text_clip": True, "text": text, "frame": self.text_frame.currentText(),
-                     "start_time": delay, "clip_duration": duration})
+                     "start_time": delay, "clip_duration": duration, **self._text_clip_style()})
         item.setData(Qt.UserRole, data)
         self.log("Текстовый клип добавлен: появление через {} сек., показ {} сек.".format(delay, duration))
 
