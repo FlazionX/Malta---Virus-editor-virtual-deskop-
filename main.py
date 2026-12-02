@@ -139,6 +139,13 @@ class VirtualDesktop(QFrame):
         self.effect_hide_timer.setSingleShot(True)
         self.effect_hide_timer.timeout.connect(self.stop_effect_preview)
         self.effect_flash_state = True
+        self.text_clip_timer = QTimer(self)
+        self.text_clip_timer.setSingleShot(True)
+        self.text_clip_timer.timeout.connect(self.hide_text_clip)
+        self.text_clip_label = QLabel(self)
+        self.text_clip_label.setAlignment(Qt.AlignCenter)
+        self.text_clip_label.setWordWrap(True)
+        self.text_clip_label.hide()
         self.clock_timer = QTimer(self)
         self.clock_timer.timeout.connect(self.update_clock)
         self.clock_timer.start(1000)
@@ -162,6 +169,33 @@ class VirtualDesktop(QFrame):
             self.effect_flash_timer.start(max(70, 300 - int(intensity * 2)))
         self.effect_hide_timer.start(max(1, int(duration)) * 1000)
         self.notice("Preview effect: " + effect)
+
+    def show_text_clip(self, text, frame_style="Classic", duration=4):
+        styles = {
+            "Classic": ("#f2f2f2", "#202020", "#777777"),
+            "Blue Panel": ("#24577d", "#ffffff", "#163b58"),
+            "Warning": ("#f3d36a", "#332600", "#9b6d00"),
+            "Dark Glass": ("rgba(18, 20, 24, 225)", "#ffffff", "#aeb7c2"),
+            "Red Alert": ("#8d2525", "#ffffff", "#501414"),
+            "Terminal": ("#101810", "#7dff91", "#3a9b4c"),
+            "Neon": ("#24143b", "#f5eaff", "#b77cff"),
+        }
+        background, foreground, border = styles.get(frame_style, styles["Classic"])
+        self.text_clip_label.setText(text)
+        self.text_clip_label.setStyleSheet(
+            "QLabel { background: %s; color: %s; border: 3px solid %s; "
+            "padding: 18px 28px; font-size: 17pt; font-weight: 600; }" %
+            (background, foreground, border))
+        width = min(max(300, self.width() - 140), 760)
+        self.text_clip_label.setGeometry((self.width() - width) // 2,
+                                         max(24, self.height() // 5), width, 125)
+        self.text_clip_label.show()
+        self.text_clip_label.raise_()
+        self.text_clip_timer.start(max(1, int(duration)) * 1000)
+        self.notice("Text clip: " + frame_style)
+
+    def hide_text_clip(self):
+        self.text_clip_label.hide()
 
     def _flash_effect_overlay(self):
         self.effect_flash_state = not self.effect_flash_state
@@ -491,17 +525,39 @@ class MaltaWindow(QMainWindow):
             row.addWidget(self.button("Reset desktop", self.reset_desktop))
             page.body.addLayout(row)
         elif name == "Messages":
+            page.body.addWidget(QLabel("Текстовые клипы — отдельные надписи с рамками, временем появления и длительностью."))
             self.msg_title = QLineEdit("Malta message")
-            self.msg_text = QTextEdit("This is a simulated message.")
-            self.msg_text.setMaximumHeight(100)
+            self.msg_text = QTextEdit("Введите текст для виртуального экрана...")
+            self.msg_text.setMaximumHeight(90)
             self.msg_type = QComboBox()
             self.msg_type.addItems(["Information", "Warning", "Error", "Question"])
-            page.body.addWidget(QLabel("Window title"))
+            page.body.addWidget(QLabel("Заголовок виртуального окна"))
             page.body.addWidget(self.msg_title)
-            page.body.addWidget(QLabel("Message text"))
+            page.body.addWidget(QLabel("Текст вставки"))
             page.body.addWidget(self.msg_text)
+            page.body.addWidget(QLabel("Готовая рамка / оформление"))
+            self.text_frame = QComboBox()
+            self.text_frame.addItems(["Classic", "Blue Panel", "Warning", "Dark Glass", "Red Alert", "Terminal", "Neon"])
+            page.body.addWidget(self.text_frame)
+            timing = QHBoxLayout()
+            self.text_start = QSpinBox()
+            self.text_start.setRange(0, 3600)
+            self.text_start.setSuffix(" сек")
+            self.text_start.setToolTip("Через сколько секунд после запуска события появится текст")
+            self.text_duration = QSpinBox()
+            self.text_duration.setRange(1, 3600)
+            self.text_duration.setValue(4)
+            self.text_duration.setSuffix(" сек")
+            timing.addWidget(QLabel("Появление через"))
+            timing.addWidget(self.text_start)
+            timing.addWidget(QLabel("Длительность"))
+            timing.addWidget(self.text_duration)
+            page.body.addLayout(timing)
+            page.body.addWidget(self.button("Предпросмотр текстовой вставки", self.preview_text_clip))
+            page.body.addWidget(self.button("Добавить текстовый клип в Timeline", self.add_text_clip_to_timeline))
+            page.body.addWidget(QLabel("Обычные диалоговые окна"))
             page.body.addWidget(self.msg_type)
-            page.body.addWidget(self.button("Preview message", self.preview_message))
+            page.body.addWidget(self.button("Предпросмотр диалогового окна", self.preview_message))
         elif name == "Windows":
             self.window_name = QLineEdit("New virtual window")
             page.body.addWidget(QLabel("Window title"))
@@ -902,7 +958,16 @@ class MaltaWindow(QMainWindow):
             self.desktop.preview_effect(name, duration, int(data.get("intensity", 55)),
                                         data.get("color", "#397eae"), data.get("animation", "Pulse"))
         elif track == "Messages":
-            self.desktop.show_simulated_message(name, "Событие из таймлайна Malta", "Information")
+            if data.get("text_clip"):
+                delay = max(0, int(data.get("start_time", 0)))
+                clip_text = data.get("text", name)
+                frame = data.get("frame", "Classic")
+                clip_duration = max(1, int(data.get("clip_duration", duration)))
+                QTimer.singleShot(delay * 1000, lambda t=clip_text, f=frame, d=clip_duration, r=row:
+                                  self.desktop.show_text_clip(t, f, d)
+                                  if self.timeline_playing and self.timeline_list.currentRow() == r else None)
+            else:
+                self.desktop.show_simulated_message(name, "Событие из таймлайна Malta", "Information")
         elif track == "Desktop":
             self.desktop.open_app(name)
         elif track == "Audio":
@@ -945,6 +1010,7 @@ class MaltaWindow(QMainWindow):
                 "name": data.get("name", "Event"),
                 "track": data.get("track", "Effects"),
                 "duration": int(data.get("duration", 5)),
+                **{key: data[key] for key in ("text_clip", "text", "frame", "start_time", "clip_duration") if key in data},
             })
         return snapshot
 
@@ -1058,12 +1124,38 @@ class MaltaWindow(QMainWindow):
         self.refresh_timeline_labels()
         self.log("Timeline event reordered")
 
+    def preview_text_clip(self):
+        text = self.msg_text.toPlainText().strip()
+        if not text:
+            self.status.showMessage("Сначала введите текст вставки")
+            return
+        if not self.desktop:
+            self.select_tool("Процесс")
+        self.desktop.show_text_clip(text, self.text_frame.currentText(), self.text_duration.value())
+        self.log("Предпросмотр текстового клипа: " + self.text_frame.currentText())
+
+    def add_text_clip_to_timeline(self):
+        text = self.msg_text.toPlainText().strip()
+        if not text:
+            self.status.showMessage("Сначала введите текст вставки")
+            return
+        delay = self.text_start.value()
+        duration = self.text_duration.value()
+        label = text.replace("\\n", " ")[:36]
+        self.add_timeline_item("Текст: " + label, "Messages", delay + duration)
+        item = self.timeline_list.currentItem()
+        data = item.data(Qt.UserRole) or {}
+        data.update({"text_clip": True, "text": text, "frame": self.text_frame.currentText(),
+                     "start_time": delay, "clip_duration": duration})
+        item.setData(Qt.UserRole, data)
+        self.log("Текстовый клип добавлен: появление через {} сек., показ {} сек.".format(delay, duration))
+
     def preview_message(self):
         title = self.msg_title.text().strip() or "Malta message"
         message = self.msg_text.toPlainText()
         kind = self.msg_type.currentText()
         if not self.desktop:
-            self.select_tool("Virtual Desktop")
+            self.select_tool("Процесс")
         self.desktop.show_simulated_message(title, message, kind)
         self.log("Virtual message previewed: " + title)
 
