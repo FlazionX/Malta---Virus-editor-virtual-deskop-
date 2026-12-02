@@ -179,7 +179,7 @@ class VirtualDesktop(QFrame):
         header.addStretch()
         header.addWidget(close)
         layout.addLayout(header)
-        body = QLabel(kind + "\\n\\n" + message)
+        body = QLabel(kind + "\n\n" + message)
         body.setWordWrap(True)
         body.setAlignment(Qt.AlignCenter)
         layout.addWidget(body, 1)
@@ -436,7 +436,7 @@ class MaltaWindow(QMainWindow):
                 ("Safety boundary", "Malta is a contained visual simulator. It never disables the real Task Manager, Start menu, taskbar, mouse, keyboard or system shortcuts; it does not install persistence or modify system files.")
             ]
             for title, body in lessons:
-                self.learning_text.append(title + "\\n" + body + "\\n")
+                self.learning_text.append(title + "\n" + body + "\n")
             page.body.addWidget(self.learning_text)
             page.body.addWidget(self.button("Open Timeline lesson", lambda: self.select_tool("Timeline")))
         elif name == "Virtual Files":
