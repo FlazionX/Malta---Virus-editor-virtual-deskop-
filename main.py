@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QGridLayout, QSplitter, QListWidget,
     QListWidgetItem, QStackedWidget, QLineEdit, QTextEdit, QComboBox,
     QCheckBox, QSlider, QToolButton, QMenu, QFileDialog, QMessageBox,
-    QStatusBar, QInputDialog, QSpinBox
+    QStatusBar, QInputDialog, QSpinBox, QColorDialog
 )
 
 APP_NAME = "Malta"
@@ -144,18 +144,22 @@ class VirtualDesktop(QFrame):
         self.clock_timer.start(1000)
         self.update_clock()
 
-    def preview_effect(self, effect, duration=5, intensity=50):
+    def preview_effect(self, effect, duration=5, intensity=50, color="#397eae", animation="Pulse"):
         self.effect_flash_timer.stop()
         self.effect_flash_state = True
+        safe_color = color if isinstance(color, str) and color.startswith("#") and len(color) == 7 else "#397eae"
+        alpha = max(35, min(220, int(35 + intensity * 1.85)))
         self.effect_overlay.setText("{}\nИнтенсивность: {}%".format(effect, intensity))
         self.effect_overlay.setStyleSheet(
-            "QLabel { background: rgba(20, 24, 30, 210); color: white; "
-            "border: 2px solid #d5dce2; padding: 24px; font-size: 16pt; font-weight: 600; }")
+            "QLabel { background: {}; color: white; border: 2px solid {}; "
+            "padding: 24px; font-size: 16pt; font-weight: 600; }".format(
+                "rgba(20, 24, 30, {})".format(alpha) if effect == "Screen glitch" else safe_color,
+                safe_color))
         self.effect_overlay.setGeometry(self.rect().adjusted(35, 35, -35, -35))
         self.effect_overlay.show()
         self.effect_overlay.raise_()
-        if effect in ("Screen flicker", "Screen glitch", "RGB shift"):
-            self.effect_flash_timer.start(max(70, 260 - int(intensity * 1.5)))
+        if animation in ("Pulse", "Flash") or effect in ("Screen flicker", "Screen glitch", "RGB shift"):
+            self.effect_flash_timer.start(max(70, 300 - int(intensity * 2)))
         self.effect_hide_timer.start(max(1, int(duration)) * 1000)
         self.notice("Preview effect: " + effect)
 
@@ -631,10 +635,10 @@ class MaltaWindow(QMainWindow):
             self.audio_fx_timer.setInterval(30)
             self.audio_fx_timer.timeout.connect(self._update_audio_effects)
         elif name == "Visual Effects":
-            page.body.addWidget(QLabel("Эффекты показываются только внутри окна виртуального процесса."))
+            page.body.addWidget(QLabel("Конструктор визуальных сценариев в стиле 2014–2018. Предпросмотр действует только внутри Malta."))
             self.effect_choice = QComboBox()
-            self.effect_choice.addItems(["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification"])
-            page.body.addWidget(QLabel("Эффект"))
+            self.effect_choice.addItems(["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification", "Blue screen simulation", "Pixel noise", "Color inversion", "Warning overlay"])
+            page.body.addWidget(QLabel("Тип эффекта"))
             page.body.addWidget(self.effect_choice)
             self.effect_intensity = QSpinBox()
             self.effect_intensity.setRange(1, 100)
@@ -648,6 +652,16 @@ class MaltaWindow(QMainWindow):
             self.effect_duration.setSuffix(" сек")
             page.body.addWidget(QLabel("Длительность"))
             page.body.addWidget(self.effect_duration)
+            self.effect_animation = QComboBox()
+            self.effect_animation.addItems(["Pulse", "Flash", "Steady"])
+            page.body.addWidget(QLabel("Анимация"))
+            page.body.addWidget(self.effect_animation)
+            color_row = QHBoxLayout()
+            self.effect_color = "#397eae"
+            self.effect_color_button = self.button("Цвет: синий", self.choose_effect_color)
+            color_row.addWidget(self.effect_color_button)
+            color_row.addStretch()
+            page.body.addLayout(color_row)
             page.body.addWidget(self.button("Предпросмотр эффекта", self.preview_selected_effect))
             page.body.addWidget(self.button("Добавить в таймлайн", self.add_selected_effect_to_timeline))
         elif name == "Timeline":
@@ -810,16 +824,29 @@ class MaltaWindow(QMainWindow):
         else:
             self.status.showMessage("Open the virtual desktop first")
 
+    def choose_effect_color(self):
+        color = QColorDialog.getColor(parent=self, title="Цвет визуального эффекта")
+        if color.isValid():
+            self.effect_color = color.name()
+            self.effect_color_button.setText("Цвет: " + self.effect_color)
+
     def preview_selected_effect(self):
         if not self.desktop:
             self.select_tool("Процесс")
         effect = self.effect_choice.currentText()
-        self.desktop.preview_effect(effect, self.effect_duration.value(), self.effect_intensity.value())
+        self.desktop.preview_effect(effect, self.effect_duration.value(), self.effect_intensity.value(),
+                                    self.effect_color, self.effect_animation.currentText())
         self.log("Предпросмотр эффекта: " + effect)
 
     def add_selected_effect_to_timeline(self):
         effect = self.effect_choice.currentText()
         self.add_timeline_item(effect, "Effects", self.effect_duration.value())
+        item = self.timeline_list.currentItem()
+        data = item.data(Qt.UserRole) or {}
+        data.update({"intensity": self.effect_intensity.value(), "color": self.effect_color,
+                     "animation": self.effect_animation.currentText()})
+        item.setData(Qt.UserRole, data)
+        self.log("Параметры эффекта сохранены в событии таймлайна")
 
     def play_timeline(self):
         if self.timeline_list.count() == 0:
@@ -872,8 +899,8 @@ class MaltaWindow(QMainWindow):
         if not self.desktop:
             self.select_tool("Процесс")
         if track == "Effects":
-            self.desktop.preview_effect(name, duration, getattr(self, "effect_intensity", None).value()
-                                        if hasattr(self, "effect_intensity") else 55)
+            self.desktop.preview_effect(name, duration, int(data.get("intensity", 55)),
+                                        data.get("color", "#397eae"), data.get("animation", "Pulse"))
         elif track == "Messages":
             self.desktop.show_simulated_message(name, "Событие из таймлайна Malta", "Information")
         elif track == "Desktop":
