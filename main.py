@@ -1162,7 +1162,7 @@ class MaltaWindow(QMainWindow):
                 lambda position, p=player: self._enforce_audio_clip(p, position))
             player.playbackStateChanged.connect(self._audio_playback_state_changed)
             saved = getattr(self, "_audio_restore_settings", [])
-            saved_track = saved[len(self.audio_tracks)] if len(saved) > len(self.audio_tracks) else {}
+            saved_track = next((entry for entry in saved if entry.get("path") == path), {})
             self.audio_tracks.append({
                 "name": name, "path": path, "player": player, "output": output,
                 "clip_start": int(saved_track.get("clip_start", 0)),
@@ -1172,9 +1172,9 @@ class MaltaWindow(QMainWindow):
             })
             index = len(self.audio_tracks) - 1
             self.audio_track_volumes.append(
-                int(volumes[index]) if volumes and index < len(volumes) else 100)
+                int(saved_track.get("volume", volumes[index] if volumes and index < len(volumes) else 100)))
             self.audio_track_muted.append(
-                bool(muted[index]) if muted and index < len(muted) else False)
+                bool(saved_track.get("muted", muted[index] if muted and index < len(muted) else False)))
             if add_timeline:
                 self.add_timeline_item("Audio: " + name, "Audio", 10)
             added += 1
