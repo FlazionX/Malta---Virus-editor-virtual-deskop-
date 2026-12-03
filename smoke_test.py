@@ -2,12 +2,33 @@
 import json
 import os
 import tempfile
-from unittest.mock import patch
-
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication
+import main
 from main import MaltaWindow
+
+class _DialogStub:
+    save_path = ""
+    open_path = ""
+
+    @staticmethod
+    def getSaveFileName(*args, **kwargs):
+        return (_DialogStub.save_path, "Malta Project (*.vlp)")
+
+    @staticmethod
+    def getOpenFileName(*args, **kwargs):
+        return (_DialogStub.open_path, "Malta Project (*.vlp)")
+
+
+class _MessageBoxStub:
+    @staticmethod
+    def critical(*args, **kwargs):
+        return None
+
+
+main.QFileDialog = _DialogStub
+main.QMessageBox = _MessageBoxStub
 
 app = QApplication.instance() or QApplication([])
 window = MaltaWindow()
@@ -70,19 +91,18 @@ assert not window.timeline_playing, "Timeline did not stop"
 # Verify project save/load and rejection of malformed project structures.
 with tempfile.TemporaryDirectory() as temp_dir:
     project_path = os.path.join(temp_dir, "smoke.vlp")
-    with patch.object(QFileDialog, "getSaveFileName", return_value=(project_path, "Malta Project (*.vlp)")):
-        window.save_project()
+    _DialogStub.save_path = project_path
+    window.save_project()
     assert os.path.isfile(project_path), "Project file was not saved"
-    with patch.object(QFileDialog, "getOpenFileName", return_value=(project_path, "Malta Project (*.vlp)")):
-        window.open_project()
+    _DialogStub.open_path = project_path
+    window.open_project()
     assert window.project_name == "Untitled project", "Project round-trip changed project name"
 
     bad_path = os.path.join(temp_dir, "broken.vlp")
     with open(bad_path, "w", encoding="utf-8") as file:
         json.dump({"app": "Malta", "timeline": {}, "audio": []}, file)
-    with patch.object(QFileDialog, "getOpenFileName", return_value=(bad_path, "Malta Project (*.vlp)")), \
-         patch.object(QMessageBox, "critical", return_value=None):
-        window.open_project()
+    _DialogStub.open_path = bad_path
+    window.open_project()
     assert window.timeline_list.count() == 2, "Malformed project altered the current timeline"
 
 window.reset_desktop()
