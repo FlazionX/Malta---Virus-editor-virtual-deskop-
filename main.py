@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "Malta"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 
 class TitleBar(QFrame):
@@ -361,7 +361,7 @@ class VirtualDesktop(QFrame):
         self.effect_hide_timer.start(max(1, int(duration)) * 1000)
         self.notice("Preview effect: " + effect)
 
-    def show_text_clip(self, text, frame_style="Classic", duration=4, font_family="Segoe UI", font_size=17, text_color=None, background_color=None, border_color=None, border_width=3):
+    def show_text_clip(self, text, frame_style="Classic", duration=4, font_family="Segoe UI", font_size=17, text_color=None, background_color=None, border_color=None, border_width=3, padding=18, radius=0, alignment="center", bold=True, italic=False):
         styles = {
             "Classic": ("#f2f2f2", "#202020", "#777777"),
             "Blue Panel": ("#24577d", "#ffffff", "#163b58"),
@@ -376,10 +376,18 @@ class VirtualDesktop(QFrame):
         foreground = text_color or foreground
         border = border_color or border
         self.text_clip_label.setText(text)
-        self.text_clip_label.setFont(QFont(font_family or "Segoe UI", max(8, min(72, int(font_size))), QFont.DemiBold))
+        weight = QFont.DemiBold if bold else QFont.Normal
+        font = QFont(font_family or "Segoe UI", max(8, min(72, int(font_size))), weight)
+        font.setItalic(bool(italic))
+        self.text_clip_label.setFont(font)
+        alignments = {"left": Qt.AlignLeft | Qt.AlignVCenter,
+                      "right": Qt.AlignRight | Qt.AlignVCenter,
+                      "center": Qt.AlignCenter}
+        self.text_clip_label.setAlignment(alignments.get(alignment, Qt.AlignCenter))
         self.text_clip_label.setStyleSheet(
-            "QLabel { background: %s; color: %s; border: %dpx solid %s; padding: 18px 28px; }" %
-            (background, foreground, max(0, min(12, int(border_width))), border))
+            "QLabel { background: %s; color: %s; border: %dpx solid %s; padding: %dpx; border-radius: %dpx; }" %
+            (background, foreground, max(0, min(12, int(border_width))), border,
+             max(0, min(60, int(padding))), max(0, min(40, int(radius)))))
         width = min(max(300, self.width() - 140), 760)
         self.text_clip_label.setGeometry((self.width() - width) // 2,
                                          max(24, self.height() // 5), width, 125)
@@ -575,6 +583,10 @@ class VirtualDesktop(QFrame):
             self.task_manager_enabled = enabled
 
     def reset(self):
+        """Restore only the embedded Malta desktop to its default state."""
+        self.stop_effect_preview()
+        self.text_clip_timer.stop()
+        self.text_clip_label.hide()
         self.set_component("Taskbar", True)
         self.set_component("Start menu", True)
         self.set_component("Desktop icons", True)
@@ -582,8 +594,23 @@ class VirtualDesktop(QFrame):
         self.start_menu.hide()
         while self.window_area.count():
             item = self.window_area.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self.windows.clear()
+        while self.running_apps.count():
+            item = self.running_apps.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        for obj in list(self.frame_objects):
+            obj.deleteLater()
+        self.frame_objects.clear()
+        self.selected_frame_object = None
+        self.next_frame_id = 1
+        if self.selection_callback:
+            self.selection_callback(None)
+        self.input_status.setText("Виртуальный рабочий стол сброшен")
 
 
 class Page(QWidget):
@@ -1310,7 +1337,7 @@ class MaltaWindow(QMainWindow):
                 "duration": int(data.get("duration", 5)),
                 **{key: data[key] for key in ("text_clip", "text", "frame", "start_time", "clip_duration",
                    "font_family", "font_size", "text_color", "background_color", "border_color",
-                   "border_width", "frame_event", "frame_text", "frame_style", "frame_geometry")
+                   "border_width", "padding", "radius", "alignment", "bold", "italic", "intensity", "color", "animation", "frame_event", "frame_text", "frame_style", "frame_geometry")
                    if key in data},
             })
         return snapshot
@@ -2095,6 +2122,15 @@ class MaltaWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Save Malta project", self.project_name + ".vlp", "Malta Project (*.vlp)")
         if not path:
             return
+        desktop_state = {}
+        if self.desktop:
+            desktop_state = {
+                "input_settings": {group: dict(options) for group, options in self.desktop.input_settings.items()},
+                "taskbar_enabled": self.desktop.taskbar_enabled,
+                "start_enabled": self.desktop.start_enabled,
+                "task_manager_enabled": self.desktop.task_manager_enabled,
+                "icons_enabled": self.desktop.icons_enabled,
+            }
         data = {
             "app": APP_NAME,
             "version": APP_VERSION,
@@ -2104,6 +2140,7 @@ class MaltaWindow(QMainWindow):
                          for i in range(self.timeline_list.count())],
             "events": self.event_log,
             "frame_objects": self.desktop.export_frame_objects() if self.desktop else [],
+            "desktop_state": desktop_state,
             "virtual_files": [self.virtual_file_list.item(i).text() for i in range(self.virtual_file_list.count())],
             "audio": {
                 "tracks": [{"path": track["path"], "volume": self.audio_track_volumes[i],
@@ -2120,10 +2157,17 @@ class MaltaWindow(QMainWindow):
             },
         }
         try:
-            with open(path, "w", encoding="utf-8") as file:
+            temporary_path = path + ".tmp"
+            with open(temporary_path, "w", encoding="utf-8") as file:
                 json.dump(data, file, ensure_ascii=False, indent=2)
+            os.replace(temporary_path, path)
             self.status.showMessage("Project saved: " + path)
-        except OSError as exc:
+        except (OSError, TypeError, ValueError) as exc:
+            try:
+                if os.path.exists(path + ".tmp"):
+                    os.remove(path + ".tmp")
+            except OSError:
+                pass
             QMessageBox.critical(self, "Save error", str(exc))
 
     def open_project(self):
@@ -2134,12 +2178,27 @@ class MaltaWindow(QMainWindow):
         try:
             with open(path, "r", encoding="utf-8") as file:
                 data = json.load(file)
-            self.project_name = data.get("project", "Imported project")
+            if not isinstance(data, dict) or data.get("app") not in (None, APP_NAME):
+                raise ValueError("Это не поддерживаемый проект Malta (.vlp).")
+            self.project_name = str(data.get("project", "Imported project"))[:120]
             self.virtual_file_list.clear()
             self.virtual_file_list.addItems(data.get("virtual_files", []))
             self.project_label.setText(self.project_name)
             if self.desktop:
                 self.desktop.restore_frame_objects(data.get("frame_objects", []))
+                state = data.get("desktop_state", {})
+                if isinstance(state, dict):
+                    saved_inputs = state.get("input_settings", {})
+                    if isinstance(saved_inputs, dict):
+                        for group, options in saved_inputs.items():
+                            if group in self.desktop.input_settings and isinstance(options, dict):
+                                for option, enabled in options.items():
+                                    if option in self.desktop.input_settings[group]:
+                                        self.desktop.set_input_option(group, option, bool(enabled))
+                    for component, key in (("Taskbar", "taskbar_enabled"), ("Start menu", "start_enabled"),
+                                           ("Task Manager", "task_manager_enabled"), ("Desktop icons", "icons_enabled")):
+                        if key in state:
+                            self.desktop.set_component(component, bool(state[key]))
                 self._refresh_frame_object_list(
                     len(self.desktop.frame_objects) - 1 if self.desktop.frame_objects else None)
             self.timeline_list.clear()
@@ -2172,7 +2231,7 @@ class MaltaWindow(QMainWindow):
             self.timeline_undo_stack = [self._timeline_snapshot()]
             self.timeline_redo_stack.clear()
             self.status.showMessage("Project opened: " + path)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, TypeError, KeyError) as exc:
             QMessageBox.critical(self, "Open error", str(exc))
 
     def apply_style(self):
