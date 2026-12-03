@@ -1300,7 +1300,8 @@ class MaltaWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         name = self.nav.item(index).text().split("   ", 1)[-1]
         self.selected_tool.setText(name)
-        self.status.showMessage("Selected tool: " + name)
+        if hasattr(self, "status"):
+            self.status.showMessage("Selected tool: " + name)
 
     def log(self, message):
         self.event_log.append(message)
