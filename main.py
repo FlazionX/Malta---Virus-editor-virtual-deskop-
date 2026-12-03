@@ -2224,9 +2224,28 @@ class MaltaWindow(QMainWindow):
                 data = json.load(file)
             if not isinstance(data, dict) or data.get("app") not in (None, APP_NAME):
                 raise ValueError("Это не поддерживаемый проект Malta (.vlp).")
+            timeline_data = data.get("timeline", [])
+            frame_data = data.get("frame_objects", [])
+            desktop_data = data.get("desktop_state", {})
+            virtual_file_data = data.get("virtual_files", [])
+            event_data = data.get("events", [])
+            audio_data = data.get("audio", {})
+            if not isinstance(timeline_data, list):
+                raise ValueError("Повреждён проект: список Timeline имеет неверный формат.")
+            if not isinstance(frame_data, list):
+                raise ValueError("Повреждён проект: список рамок имеет неверный формат.")
+            if not isinstance(desktop_data, dict):
+                raise ValueError("Повреждён проект: настройки рабочего стола имеют неверный формат.")
+            if not isinstance(virtual_file_data, list) or not isinstance(event_data, list):
+                raise ValueError("Повреждён проект: файлы или журнал имеют неверный формат.")
+            if not isinstance(audio_data, dict) or not isinstance(audio_data.get("tracks", []), list):
+                raise ValueError("Повреждён проект: аудиодорожки имеют неверный формат.")
+            for entry in timeline_data:
+                if isinstance(entry, dict) and not isinstance(entry.get("data", {}), dict):
+                    raise ValueError("Повреждён проект: данные события Timeline повреждены.")
             self.project_name = str(data.get("project", "Imported project"))[:120]
             self.virtual_file_list.clear()
-            saved_virtual_files = data.get("virtual_files", [])
+            saved_virtual_files = virtual_file_data
             if isinstance(saved_virtual_files, list):
                 self.virtual_file_list.addItems([str(entry)[:240] for entry in saved_virtual_files])
             self.project_label.setText(self.project_name)
@@ -2255,12 +2274,11 @@ class MaltaWindow(QMainWindow):
                     self.timeline_list.addItem(item)
                 else:
                     self.timeline_list.addItem(str(entry))
-            saved_events = data.get("events", [])
+            saved_events = event_data
             self.event_log = [str(entry) for entry in saved_events] if isinstance(saved_events, list) else []
             if hasattr(self, "event_list"):
                 self.event_list.clear()
                 self.event_list.addItems(self.event_log)
-            audio_data = data.get("audio", {})
             self._clear_audio_tracks()
             saved_tracks = audio_data.get("tracks", [])
             paths = [entry.get("path", "") for entry in saved_tracks if isinstance(entry, dict)]
