@@ -274,8 +274,7 @@ class VirtualDesktop(QFrame):
         target=max(0,min(len(self.frame_objects)-1,i+int(direction)))
         if target==i: return
         self.frame_objects.pop(i); self.frame_objects.insert(target,obj)
-        for item in self.frame_objects: item.lower()
-        obj.raise_()
+        for item in self.frame_objects: item.raise_()
         self.select_frame_object(obj)
 
     def remove_frame_object(self, obj):
@@ -318,16 +317,38 @@ class VirtualDesktop(QFrame):
         self.effect_flash_state = True
         safe_color = color if isinstance(color, str) and color.startswith("#") and len(color) == 7 else "#397eae"
         alpha = max(35, min(220, int(35 + intensity * 1.85)))
-        self.effect_overlay.setText("{}\nИнтенсивность: {}%".format(effect, intensity))
-        self.effect_overlay.setStyleSheet(
-            "QLabel { background: {}; color: white; border: 2px solid {}; "
-            "padding: 24px; font-size: 16pt; font-weight: 600; }".format(
-                "rgba(20, 24, 30, {})".format(alpha) if effect == "Screen glitch" else safe_color,
-                safe_color))
-        self.effect_overlay.setGeometry(self.rect().adjusted(35, 35, -35, -35))
+        styles = {
+            "Windows 10 Blue Screen (2015)": ("#0078d7", "#ffffff", ":(\\nYour PC ran into a problem and needs to restart.\n\nMalta virtual simulation"),
+            "Windows Update Screen (simulation)": ("#0078d7", "#ffffff", "Working on updates\n\n{}% complete\n\nDon't turn off your PC".format(intensity)),
+            "Fake System Error (2014–2018)": ("#e9e9e9", "#202020", "Malta — System Error\n\nA simulated application error occurred.\n\n[ OK ]"),
+            "CRT Scanlines": ("#111820", "#a8c7df", "CRT DISPLAY\n" + ("━━━━━━━━━━━━━━━━━━━━\n" * 8)),
+            "VHS / RGB Split": ("#191323", "#ff6688", "VHS SIGNAL DISTORTION\n" + ("▓▒░  SIGNAL  ░▒▓\n" * 5)),
+            "Pixel Corruption": ("#171717", "#b8ffb8", "PIXEL CORRUPTION\n" + ("▓░▒█▒░▓█░▒▓\n" * 6)),
+            "Aero Glass Overlay": ("rgba(35, 55, 75, 190)", "#ffffff", "Aero Glass — virtual overlay"),
+            "Screen Flicker": ("#202020", "#ffffff", "DISPLAY FLICKER"),
+            "Color Inversion": ("#f4f4f4", "#111111", "COLOR INVERSION"),
+            "Desktop Warning": ("#b52c24", "#ffffff", "WARNING\nVirtual desktop alert"),
+        }
+        bg, fg, message = styles.get(effect, (safe_color, "#ffffff", effect))
+        if effect in ("Windows 10 Blue Screen (2015)", "Windows Update Screen (simulation)"):
+            self.effect_overlay.setGeometry(self.rect())
+        else:
+            self.effect_overlay.setGeometry(self.rect().adjusted(35, 35, -35, -35))
+        if effect == "Fake System Error (2014–2018)":
+            self.effect_overlay.setStyleSheet(
+                "QLabel { background:%s; color:%s; border:2px solid #777; padding:24px; "
+                "font-size:12pt; font-weight:normal; }" % (bg, fg))
+        else:
+            self.effect_overlay.setStyleSheet(
+                "QLabel { background:%s; color:%s; border:2px solid %s; padding:24px; "
+                "font-size:16pt; font-weight:600; }" % (bg, fg, safe_color))
+        self.effect_overlay.setText(message)
+        self.effect_overlay.setAlignment(Qt.AlignCenter)
         self.effect_overlay.show()
         self.effect_overlay.raise_()
-        if animation in ("Pulse", "Flash") or effect in ("Screen Flicker", "Pixel Corruption", "VHS / RGB Split", "CRT Scanlines"):
+        animated = animation in ("Pulse", "Flash") or effect in (
+            "Screen Flicker", "Pixel Corruption", "VHS / RGB Split", "CRT Scanlines")
+        if animated:
             self.effect_flash_timer.start(max(70, 300 - int(intensity * 2)))
         self.effect_hide_timer.start(max(1, int(duration)) * 1000)
         self.notice("Preview effect: " + effect)
