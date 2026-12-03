@@ -811,6 +811,14 @@ class MaltaWindow(QMainWindow):
             self.frame_object_text = QLineEdit("Новая рамка")
             page.body.addWidget(QLabel("Текст выбранной рамки"))
             page.body.addWidget(self.frame_object_text)
+            self.frame_preset = QComboBox()
+            self.frame_preset.addItems(["Windows 7 Aero dialog", "Windows 10 notification", "Classic error dialog",
+                                        "Blue system screen", "Terminal panel", "Warning banner",
+                                        "Progress window", "Information panel"])
+            preset_row = QHBoxLayout()
+            preset_row.addWidget(self.frame_preset, 1)
+            preset_row.addWidget(self.button("Создать из шаблона", self.create_frame_preset))
+            page.body.addLayout(preset_row)
             geometry_row = QHBoxLayout()
             self.frame_x=QSpinBox(); self.frame_x.setRange(0,10000); self.frame_x.setPrefix("X ")
             self.frame_y=QSpinBox(); self.frame_y.setRange(0,10000); self.frame_y.setPrefix("Y ")
@@ -1462,6 +1470,26 @@ class MaltaWindow(QMainWindow):
         obj=self.desktop.selected_frame_object
         self.desktop.move_frame_object_layer(obj,direction)
         self._refresh_frame_object_list(self.desktop.frame_objects.index(obj))
+
+    def create_frame_preset(self):
+        if not self.desktop:
+            self.select_tool("Процесс")
+        presets = {
+            "Windows 7 Aero dialog": ("Malta — Application", {"font_family":"Segoe UI","font_size":14,"text_color":"#202020","background_color":"#e8f1f8","border_color":"#6b91ad","border_width":1,"padding":14,"radius":5,"alignment":"left","bold":False}, [110,90,420,190]),
+            "Windows 10 notification": ("New notification", {"font_family":"Segoe UI","font_size":15,"text_color":"#ffffff","background_color":"#292929","border_color":"#555555","border_width":1,"padding":18,"radius":3,"alignment":"left","bold":True}, [150,80,390,130]),
+            "Classic error dialog": ("Error\nThe operation could not be completed.", {"font_family":"Tahoma","font_size":12,"text_color":"#202020","background_color":"#eeeeee","border_color":"#777777","border_width":2,"padding":16,"radius":0,"alignment":"left","bold":False}, [120,100,380,150]),
+            "Blue system screen": (":(\nYour PC ran into a problem.", {"font_family":"Segoe UI Light","font_size":24,"text_color":"#ffffff","background_color":"#0078d7","border_color":"#0078d7","border_width":0,"padding":28,"radius":0,"alignment":"left","bold":False}, [0,0,760,440]),
+            "Terminal panel": ("C:\\> Malta simulation\nReady.", {"font_family":"Consolas","font_size":15,"text_color":"#8cff9b","background_color":"#101810","border_color":"#3c8a4b","border_width":1,"padding":14,"radius":0,"alignment":"left","bold":False}, [100,100,420,180]),
+            "Warning banner": ("WARNING\nSimulated virtual desktop alert", {"font_family":"Arial","font_size":18,"text_color":"#332600","background_color":"#f3d36a","border_color":"#9b6d00","border_width":3,"padding":14,"radius":0,"alignment":"center","bold":True}, [90,90,500,120]),
+            "Progress window": ("Installing updates...\n\n[==============      ] 70%", {"font_family":"Segoe UI","font_size":14,"text_color":"#202020","background_color":"#f4f4f4","border_color":"#777777","border_width":1,"padding":18,"radius":2,"alignment":"left","bold":False}, [130,100,420,170]),
+            "Information panel": ("Information\nThe simulated operation completed.", {"font_family":"Tahoma","font_size":12,"text_color":"#202020","background_color":"#f0f0f0","border_color":"#777777","border_width":1,"padding":16,"radius":0,"alignment":"left","bold":False}, [140,110,380,145]),
+        }
+        name=self.frame_preset.currentText()
+        text,style,geometry=presets[name]
+        obj=self.desktop.add_frame_object(text,style,geometry)
+        self._refresh_frame_object_list(self.desktop.frame_objects.index(obj))
+        self.frame_object_text.setText(obj.text())
+        self.log("Добавлен шаблон рамки: "+name)
 
     def create_frame_object(self):
         if not self.desktop:
