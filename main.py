@@ -1158,10 +1158,19 @@ class MaltaWindow(QMainWindow):
         return button
 
     def select_tool(self, name):
+        aliases = {
+            "Процесс": {"Процесс", "Process"},
+            "Process": {"Процесс", "Process"},
+            "Главная": {"Главная", "Dashboard"},
+            "Dashboard": {"Главная", "Dashboard"},
+        }
+        candidates = aliases.get(name, {name})
         for i in range(self.nav.count()):
-            if self.nav.item(i).text().endswith(name):
+            label = self.nav.item(i).text().split("   ", 1)[-1]
+            if label in candidates:
                 self.nav.setCurrentRow(i)
-                return
+                return True
+        return False
 
     def change_page(self, index):
         if index < 0:
