@@ -1151,6 +1151,10 @@ class MaltaWindow(QMainWindow):
             page.body.addWidget(QLabel("🛑  Быстрая остановка всех активных эффектов, звука и воспроизведения сценария."))
             page.body.addWidget(QLabel("Комбинация работает только когда окно Kran Generator активно. Она не перехватывает клавиши в других программах и не меняет настройки Windows."))
             page.body.addWidget(QLabel("Горячая клавиша остановки"))
+            self.emergency_hotkey_enabled = QCheckBox("Включить горячую клавишу")
+            self.emergency_hotkey_enabled.setChecked(True)
+            self.emergency_hotkey_enabled.toggled.connect(self.toggle_emergency_shortcut)
+            page.body.addWidget(self.emergency_hotkey_enabled)
             self.emergency_key_edit = QKeySequenceEdit(QKeySequence("Ctrl+Shift+F12"))
             self.emergency_key_edit.setToolTip("Комбинация действует только внутри окна Kran Generator")
             page.body.addWidget(self.emergency_key_edit)
@@ -1456,9 +1460,22 @@ class MaltaWindow(QMainWindow):
             QMessageBox.warning(self, "Горячая клавиша", "Выберите комбинацию клавиш.")
             return
         self.emergency_shortcut.setKey(sequence)
+        enabled = getattr(self, "emergency_hotkey_enabled", None)
+        self.emergency_shortcut.setEnabled(enabled.isChecked() if enabled else True)
         if hasattr(self, "emergency_key_label"):
-            self.emergency_key_label.setText("Текущая комбинация: " + sequence.toString(QKeySequence.PortableText))
-        self.log("Комбинация аварийной остановки изменена: " + sequence.toString(QKeySequence.PortableText))
+            state = "включена" if self.emergency_shortcut.isEnabled() else "отключена"
+            self.emergency_key_label.setText("Текущая комбинация: " + sequence.toString(QKeySequence.PortableText) + " (" + state + ")")
+        self.log("Комбинация аварийной остановки " + ("включена: " if self.emergency_shortcut.isEnabled() else "сохранена, но отключена: ") + sequence.toString(QKeySequence.PortableText))
+
+    def toggle_emergency_shortcut(self, enabled):
+        self.emergency_shortcut.setEnabled(bool(enabled))
+        if hasattr(self, "emergency_key_edit"):
+            self.emergency_key_edit.setEnabled(bool(enabled))
+        if hasattr(self, "emergency_key_label"):
+            sequence = self.emergency_shortcut.key().toString(QKeySequence.PortableText)
+            self.emergency_key_label.setText("Текущая комбинация: " + sequence + (" (включена)" if enabled else " (отключена)"))
+        if hasattr(self, "status"):
+            self.status.showMessage("Горячая клавиша аварийной остановки " + ("включена" if enabled else "отключена"))
 
     def emergency_stop_simulation(self):
         """Stop only the contained prank simulation; never affect the host desktop."""
