@@ -131,6 +131,17 @@ from effect_catalog import EFFECT_CATALOG, EFFECT_CATEGORIES
 assert len(EFFECT_CATALOG) >= 250, "Kran effect catalogue must contain 250+ effects"
 assert len({effect["id"] for effect in EFFECT_CATALOG}) == len(EFFECT_CATALOG), "Effect IDs must be unique"
 assert len(EFFECT_CATEGORIES) >= 10, "Effect categories are missing"
+
+# Emergency stop is a visible page with a configurable app-local shortcut.
+assert window.select_tool("Emergency Stop"), "Emergency Stop page navigation failed"
+assert window.emergency_shortcut.context() == main.Qt.WindowShortcut, "Emergency shortcut must stay inside the app window"
+window.emergency_key_edit.setKeySequence(main.QKeySequence("Ctrl+Alt+F11"))
+window.apply_emergency_shortcut()
+assert window.emergency_shortcut.key().toString(main.QKeySequence.PortableText) == "Ctrl+Alt+F11", "Emergency shortcut was not applied"
+window.play_timeline()
+window.emergency_stop_simulation()
+assert not window.timeline_playing, "Emergency stop did not stop scenario playback"
+assert window.desktop.effect_overlay.isHidden(), "Emergency stop left a visual effect active"
 assert window.select_tool("Visual Effects"), "Visual Effects page navigation failed"
 assert window.effect_catalog_list.count() == len(EFFECT_CATALOG), "Effect UI does not show the full catalogue"
 first_effect = window.effect_catalog_list.item(0)
