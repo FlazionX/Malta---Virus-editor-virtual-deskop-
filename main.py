@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QGridLayout, QSplitter, QListWidget,
     QListWidgetItem, QStackedWidget, QLineEdit, QTextEdit, QComboBox,
     QCheckBox, QSlider, QToolButton, QMenu, QFileDialog, QMessageBox,
-    QStatusBar, QInputDialog, QSpinBox, QColorDialog, QFontComboBox
+    QStatusBar, QInputDialog, QSpinBox, QColorDialog, QFontComboBox, QScrollArea
 )
 
 APP_NAME = "Malta"
@@ -628,7 +628,8 @@ class Page(QWidget):
     def __init__(self, title, description):
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15, 14, 15, 12)
+        layout.setContentsMargins(15, 12, 15, 10)
+        layout.setSpacing(7)
         heading = QLabel(title)
         heading.setObjectName("PageHeading")
         desc = QLabel(description)
@@ -636,17 +637,28 @@ class Page(QWidget):
         desc.setWordWrap(True)
         layout.addWidget(heading)
         layout.addWidget(desc)
-        self.body = QVBoxLayout()
-        self.body.setSpacing(9)
-        layout.addLayout(self.body)
-        layout.addStretch()
+
+        # Every tool page is scrollable: controls remain reachable on small screens
+        # and long labels no longer disappear below the bottom edge.
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("PageScroll")
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.content = QWidget()
+        self.body = QVBoxLayout(self.content)
+        self.body.setContentsMargins(1, 4, 8, 8)
+        self.body.setSpacing(10)
+        self.body.addStretch(1)
+        self.scroll.setWidget(self.content)
+        layout.addWidget(self.scroll, 1)
 
 
 class MaltaWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(1120, 720)
+        self.setMinimumSize(980, 640)
+        self.resize(1280, 820)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         self.project_name = "Untitled project"
         self.event_log = []
@@ -662,15 +674,17 @@ class MaltaWindow(QMainWindow):
         root.addWidget(split, 1)
         self.nav = QListWidget()
         self.nav.setObjectName("Navigation")
-        self.nav.setFixedWidth(190)
+        self.nav.setMinimumWidth(165)
+        self.nav.setMaximumWidth(205)
         split.addWidget(self.nav)
         self.stack = QStackedWidget()
         split.addWidget(self.stack)
         self.props = self.build_properties()
-        self.props.setMinimumWidth(215)
-        self.props.setMaximumWidth(280)
+        self.props.setMinimumWidth(165)
+        self.props.setMaximumWidth(205)
         split.addWidget(self.props)
-        split.setSizes([190, 700, 240])
+        split.setChildrenCollapsible(False)
+        split.setSizes([175, 850, 180])
 
         self.pages = {}
         tools = [
@@ -744,11 +758,18 @@ class MaltaWindow(QMainWindow):
 
     def configure_page(self, name, page):
         if name == "Dashboard":
-            page.body.addWidget(QLabel("Welcome to Malta"))
-            page.body.addWidget(QLabel("Choose a tool on the left or open the virtual desktop to begin."))
-            page.body.addWidget(self.button("Open Virtual Desktop", lambda: self.select_tool("Процесс")))
-            page.body.addWidget(self.button("Create project", lambda: self.project_action("New Project")))
-            page.body.addWidget(QLabel("All simulated system controls are contained inside Malta."))
+            intro = QLabel("Добро пожаловать в Malta")
+            intro.setObjectName("WelcomeHeading")
+            page.body.addWidget(intro)
+            page.body.addWidget(QLabel("Malta — конструктор визуальных сценариев. Сначала создай проект, затем добавь окна, сообщения или эффекты и собери их на Timeline."))
+            page.body.addWidget(self.button("1. Открыть виртуальный рабочий стол", lambda: self.select_tool("Процесс")))
+            page.body.addWidget(self.button("2. Создать сообщение", lambda: self.select_tool("Messages")))
+            page.body.addWidget(self.button("3. Добавить визуальный эффект", lambda: self.select_tool("Visual Effects")))
+            page.body.addWidget(self.button("4. Собрать сценарий", lambda: self.select_tool("Timeline")))
+            page.body.addWidget(self.button("Создать новый проект", lambda: self.project_action("New Project")))
+            page.body.addWidget(QLabel("Быстрый порядок работы"))
+            page.body.addWidget(QLabel("• Создай элементы на страницах «Сообщения» и «Визуальные эффекты».\n• Нажми «Добавить в Timeline» на нужном элементе.\n• Перейди в «Таймлайн», расставь события и укажи длительность.\n• Нажми «Запустить сценарий», чтобы посмотреть результат внутри виртуального рабочего стола.\n• Сохрани проект через меню File → Save Project."))
+            page.body.addWidget(QLabel("Все эффекты и действия работают только внутри виртуального рабочего стола Malta и не меняют настоящую Windows."))
         elif name == "Процесс":
             self.desktop = VirtualDesktop()
             self.desktop.selection_callback = self.on_frame_canvas_selection
@@ -1079,15 +1100,15 @@ class MaltaWindow(QMainWindow):
             self.learning_text.setReadOnly(True)
             self.learning_text.setMinimumHeight(300)
             lessons = [
-                ("1. Getting started", "Create a project from Dashboard. Malta projects use the .vlp format. Save regularly with File > Save Project."),
-                ("2. Virtual desktop", "Open Virtual Desktop. Launch the sample apps, open Start, and test the taskbar. These controls change only the desktop preview embedded in Malta."),
-                ("3. Mouse and keyboard", "Mouse and Keyboard pages describe the simulated input model. They do not capture global input, block real shortcuts or change Windows settings."),
-                ("4. Messages and windows", "Use Messages to prepare a title, text and style. Preview it in the virtual desktop. Use Windows to create a sample application window."),
-                ("5. Audio Studio", "Импортируйте несколько аудиофайлов и запускайте их одновременно. Для каждой дорожки доступны громкость, Mute и Solo; есть общая громкость, перемотка выбранной дорожки, повтор и скорость. Исходные файлы не перемещаются и не изменяются."),
-                ("6. Timeline", "Choose a track and duration, then add an event. Select an event to remove it or move it up and down. Track and duration are stored in the event label and saved in the project."),
-                ("7. Visual effects", "Add sample visual events such as glitch, flicker, RGB shift or a fake notification. They are scenario markers, not changes to the real desktop."),
-                ("8. Save and reset", "Save your .vlp project before testing. Emergency Reset restores the embedded desktop. It does not affect the host operating system."),
-                ("Safety boundary", "Malta is a contained visual simulator. It never disables the real Task Manager, Start menu, taskbar, mouse, keyboard or system shortcuts; it does not install persistence or modify system files.")
+                ("1. Начало работы", "На главной странице создай проект. Проект Malta сохраняется в формате .vlp. Для сохранения используй меню File → Save Project."),
+                ("2. Виртуальный рабочий стол", "Открой страницу «Процесс». Это сцена, в которой отображаются созданные окна и сообщения. Кнопки Start, панель задач и приложения внутри неё являются симуляцией."),
+                ("3. Создание сообщения", "Открой «Сообщения». Введи заголовок и текст, выбери оформление. Нажми «Предпросмотр текстовой вставки», чтобы увидеть результат. Затем нажми «Добавить текстовый клип в Timeline»."),
+                ("4. Создание рамки", "На странице «Сообщения» найди редактор рамок. Нажми «Создать из шаблона» или «Добавить рамку». Выбери рамку в списке, измени текст и стиль. Рамку можно перетаскивать и менять её размер прямо на виртуальном рабочем столе."),
+                ("5. Визуальные эффекты", "Открой «Визуальные эффекты», выбери эффект, настрой интенсивность и длительность. Сначала нажми «Предпросмотр», затем «Добавить в таймлайн»."),
+                ("6. Timeline — сборка сценария", "Открой «Таймлайн». События отображаются в списке в порядке выполнения. Выбери событие, чтобы изменить дорожку или длительность. Кнопками вверх и вниз меняй порядок. Нажми ▶ Запустить сценарий для воспроизведения."),
+                ("7. Аудио", "На странице «Audio» нажми «Добавить аудио» и выбери звуковой файл. Настрой громкость, обрезку и затухание. Аудиофайл остаётся на исходном месте и не изменяется."),
+                ("8. Сохранение и сброс", "Сохраняй проект через File → Save Project. Файл .vlp хранит элементы и Timeline. «Сбросить процесс» очищает виртуальную сцену Malta."),
+                ("Важно", "Malta — изолированный визуальный симулятор. Программа не блокирует настоящую клавиатуру, мышь, Диспетчер задач, меню Пуск и системные сочетания Windows.")
             ]
             for title, body in lessons:
                 self.learning_text.append(title + "\n" + body + "\n")
@@ -1157,7 +1178,8 @@ class MaltaWindow(QMainWindow):
         self.timeline_list = QListWidget()
         self.timeline_undo_stack = [[]]
         self.timeline_redo_stack = []
-        self.timeline_list.setMinimumHeight(78)
+        self.timeline_list.setMinimumHeight(48)
+        self.timeline_list.setMaximumHeight(78)
         self.timeline_list.setSelectionMode(QListWidget.SingleSelection)
         self.timeline_list.currentRowChanged.connect(self.sync_timeline_controls)
         layout.addWidget(self.timeline_list)
@@ -2315,7 +2337,9 @@ class MaltaWindow(QMainWindow):
 
     def apply_style(self):
         self.setStyleSheet("""
-            QWidget { font-family: 'Segoe UI'; font-size: 9pt; color: #202020; }
+            QWidget { font-family: 'Segoe UI'; font-size: 10pt; color: #202020; }
+            #PageScroll { background: transparent; }
+            #WelcomeHeading { font-size: 17pt; font-weight: 600; color: #244e6d; padding: 8px 0; }
             #TitleBar { background: #dce8f2; border-bottom: 1px solid #aebdca; min-height: 34px; max-height: 34px; }
             #AppMark { background: #397eae; color: white; font-weight: bold; border: 1px solid #245b88; }
             #WindowTitle { color: #263746; }
@@ -2333,6 +2357,11 @@ class MaltaWindow(QMainWindow):
             #TimelinePanel { border-left: none; border-top: 1px solid #c5c5c5; }
             #PanelHeading, #PageHeading { font-size: 11pt; font-weight: 600; color: #263f55; }
             #PageDescription { color: #686868; }
+            #PageScroll QWidget { background: transparent; }
+            QLabel { min-height: 18px; }
+            QPushButton { min-height: 30px; padding: 6px 10px; }
+            QComboBox, QLineEdit, QSpinBox { min-height: 27px; }
+            QCheckBox { min-height: 25px; }
             #PropertyValue { background: white; border: 1px solid #c5c5c5; padding: 5px; }
             QPushButton { background: #f7f7f7; border: 1px solid #b8b8b8; padding: 5px 10px; min-height: 22px; }
             QPushButton:hover { background: #e8f1f8; border-color: #8eafca; }
@@ -2359,7 +2388,7 @@ class MaltaWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setFont(QFont("Segoe UI", 9))
+    app.setFont(QFont("Segoe UI", 10))
     window = MaltaWindow()
     window.show()
     sys.exit(app.exec())
