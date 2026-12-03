@@ -138,6 +138,10 @@ assert window.emergency_shortcut.context() == main.Qt.WindowShortcut, "Emergency
 window.emergency_key_edit.setKeySequence(main.QKeySequence("Ctrl+Alt+F11"))
 window.apply_emergency_shortcut()
 assert window.emergency_shortcut.key().toString(main.QKeySequence.PortableText) == "Ctrl+Alt+F11", "Emergency shortcut was not applied"
+window.emergency_hotkey_enabled.setChecked(False)
+assert not window.emergency_shortcut.isEnabled(), "Emergency shortcut should be disabled when checkbox is off"
+window.emergency_hotkey_enabled.setChecked(True)
+assert window.emergency_shortcut.isEnabled(), "Emergency shortcut should re-enable when checkbox is on"
 window.play_timeline()
 window.emergency_stop_simulation()
 assert not window.timeline_playing, "Emergency stop did not stop scenario playback"
