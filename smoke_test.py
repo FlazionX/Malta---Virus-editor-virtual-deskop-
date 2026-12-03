@@ -126,8 +126,6 @@ window.reset_desktop()
 app.processEvents()
 assert not desktop.frame_objects, "Desktop reset left frame objects behind"
 
-window.close()
-app.processEvents()
 # Kran Generator effect library must expose more than 250 individually checkable effects.
 from effect_catalog import EFFECT_CATALOG, EFFECT_CATEGORIES
 assert len(EFFECT_CATALOG) >= 250, "Kran effect catalogue must contain 250+ effects"
@@ -141,4 +139,6 @@ window.add_checked_catalog_effects()
 assert any((window.timeline_list.item(i).data(main.Qt.UserRole) or {}).get("effect_id") == first_effect.data(main.Qt.UserRole)["id"]
            for i in range(window.timeline_list.count())), "Checked catalogue effect was not added to scenario"
 
+window.close()
+app.processEvents()
 print("Kran Generator regression smoke test: PASS ({} effects)".format(len(EFFECT_CATALOG)))
