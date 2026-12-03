@@ -25,11 +25,21 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python smoke_test.py
-      - name: Build executable
-        run: pyinstaller --noconfirm --windowed --name Malta main.py
-      - name: Upload executable
+      - name: Build standalone executable
+        run: pyinstaller --noconfirm --clean --onefile --windowed --collect-all PySide6 --collect-all shiboken6 --name Malta main.py
+      - name: Test packaged executable startup
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath "dist/Malta.exe" -PassThru
+          Start-Sleep -Seconds 12
+          $process.Refresh()
+          if ($process.HasExited) {
+            throw "Malta.exe exited during startup (exit code: $($process.ExitCode))"
+          }
+          Stop-Process -Id $process.Id -Force
+      - name: Upload standalone executable
         uses: actions/upload-artifact@v4
         with:
           name: Malta-Windows-x64
-          path: dist/Malta/
+          path: dist/Malta.exe
           if-no-files-found: error
