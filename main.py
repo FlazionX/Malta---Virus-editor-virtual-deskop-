@@ -2056,6 +2056,22 @@ class MaltaWindow(QMainWindow):
             "Просмотр журнала действий.",
             "Настройки Malta."
         ]
+        descriptions_en = [
+            "Workspace overview and recent project activity.",
+            "Isolated virtual environment inside Malta.",
+            "Design simulated messages and dialog windows.",
+            "Create and preview virtual application windows.",
+            "Configure mouse behaviour inside the virtual desktop.",
+            "Configure virtual keyboard behaviour.",
+            "Control the simulated taskbar, Start menu and desktop items.",
+            "Import and play your own audio tracks.",
+            "Add visual effects to the contained simulation.",
+            "Arrange events, tracks and durations.",
+            "Guided lessons for safe virtual simulations.",
+            "Manage project-owned virtual files.",
+            "Review actions performed in the virtual environment.",
+            "Configure Malta workspace preferences."
+        ]
         for index, label in enumerate(ru if russian else en):
             if index < self.nav.count():
                 glyph = self.nav.item(index).text().split("   ", 1)[0]
@@ -2066,8 +2082,8 @@ class MaltaWindow(QMainWindow):
                     description = page.layout().itemAt(1).widget()
                     if heading:
                         heading.setText(label)
-                    if description and russian:
-                        description.setText(descriptions_ru[index])
+                    if description:
+                        description.setText((descriptions_ru if russian else descriptions_en)[index])
         self.setWindowTitle("Malta — визуальный симулятор" if russian else "Malta")
         self.status.showMessage("Язык интерфейса: Русский" if russian else "Interface language: English")
 
