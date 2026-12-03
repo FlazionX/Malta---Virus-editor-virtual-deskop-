@@ -1,4 +1,4 @@
-"""Headless regression checks for Malta's GUI, timeline and project handling."""
+"""Headless regression checks for Kran Generator."""
 import json
 import os
 import tempfile
@@ -41,7 +41,7 @@ assert window.pages["Dashboard"].scroll.widgetResizable(), "Dashboard page is no
 assert window.pages["Learning"].scroll.widgetResizable(), "Learning page is not scrollable"
 assert window.pages["Scenario"].scroll.widgetResizable(), "Scenario builder page is not scrollable"
 assert window.timeline.isHidden(), "Legacy timeline panel should be hidden"
-assert any(label.text() == "Добро пожаловать в Malta" for label in window.pages["Dashboard"].findChildren(QLabel)), "Russian dashboard intro is missing"
+assert any("Добро пожаловать" in label.text() for label in window.pages["Dashboard"].findChildren(QLabel)), "Russian dashboard intro is missing"
 
 # Language switching must preserve both translations and tool navigation.
 window.change_language("English")
@@ -128,4 +128,17 @@ assert not desktop.frame_objects, "Desktop reset left frame objects behind"
 
 window.close()
 app.processEvents()
-print("Malta regression smoke test: PASS")
+# Kran Generator effect library must expose more than 250 individually checkable effects.
+from effect_catalog import EFFECT_CATALOG, EFFECT_CATEGORIES
+assert len(EFFECT_CATALOG) >= 250, "Kran effect catalogue must contain 250+ effects"
+assert len({effect["id"] for effect in EFFECT_CATALOG}) == len(EFFECT_CATALOG), "Effect IDs must be unique"
+assert len(EFFECT_CATEGORIES) >= 10, "Effect categories are missing"
+assert window.select_tool("Visual Effects"), "Visual Effects page navigation failed"
+assert window.effect_catalog_list.count() == len(EFFECT_CATALOG), "Effect UI does not show the full catalogue"
+first_effect = window.effect_catalog_list.item(0)
+first_effect.setCheckState(main.Qt.Checked)
+window.add_checked_catalog_effects()
+assert any((window.timeline_list.item(i).data(main.Qt.UserRole) or {}).get("effect_id") == first_effect.data(main.Qt.UserRole)["id"]
+           for i in range(window.timeline_list.count())), "Checked catalogue effect was not added to scenario"
+
+print("Kran Generator regression smoke test: PASS ({} effects)".format(len(EFFECT_CATALOG)))
