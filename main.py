@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QStatusBar, QInputDialog, QSpinBox, QColorDialog, QFontComboBox, QScrollArea
 )
 
-APP_NAME = "Malta"
+APP_NAME = "Kran Generator"
 APP_VERSION = "0.2.0"
 
 
@@ -25,11 +25,11 @@ class TitleBar(QFrame):
         self.drag_offset = None
         row = QHBoxLayout(self)
         row.setContentsMargins(9, 0, 5, 0)
-        mark = QLabel("M")
+        mark = QLabel("K")
         mark.setObjectName("AppMark")
         mark.setFixedSize(24, 24)
         mark.setAlignment(Qt.AlignCenter)
-        title = QLabel("Malta  |  Visual Simulation Studio")
+        title = QLabel("Kran Generator  |  Prank Creator")
         title.setObjectName("WindowTitle")
         row.addWidget(mark)
         row.addWidget(title)
@@ -1070,6 +1070,7 @@ class MaltaWindow(QMainWindow):
             page.body.addLayout(color_row)
             page.body.addWidget(self.button("Предпросмотр эффекта", self.preview_selected_effect))
             page.body.addWidget(self.button("Добавить в таймлайн", self.add_selected_effect_to_timeline))
+            self.build_effect_catalog(page.body)
         elif name == "Timeline":
             page.body.addWidget(QLabel("Собери сценарий из событий. Выбери событие в списке ниже, чтобы изменить его параметры или порядок."))
             controls = QHBoxLayout()
@@ -1165,6 +1166,116 @@ class MaltaWindow(QMainWindow):
         layout.addWidget(QLabel("Malta Visual Simulation Studio"))
         layout.addWidget(QLabel("Version " + APP_VERSION))
         return panel
+
+
+    def build_effect_catalog(self, layout):
+        """Create a searchable library of individually selectable virtual-scene effects."""
+        from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QComboBox, QGroupBox
+        from PySide6.QtCore import Qt
+        from effect_catalog import EFFECT_CATALOG, EFFECT_CATEGORIES
+
+        self.effect_catalog = EFFECT_CATALOG
+        heading = QLabel("Библиотека эффектов — {} вариантов".format(len(EFFECT_CATALOG)))
+        heading.setStyleSheet("font-size: 15pt; font-weight: 700;")
+        layout.addWidget(heading)
+        layout.addWidget(QLabel("Отмечай отдельные эффекты. Каждый пункт имеет собственную цветовую схему и параметры."))
+        filters = QHBoxLayout()
+        self.effect_search = QLineEdit()
+        self.effect_search.setPlaceholderText("Поиск среди 280 эффектов...")
+        self.effect_category_filter = QComboBox()
+        self.effect_category_filter.addItem("Все категории")
+        self.effect_category_filter.addItems(EFFECT_CATEGORIES)
+        filters.addWidget(self.effect_search, 2)
+        filters.addWidget(self.effect_category_filter, 1)
+        layout.addLayout(filters)
+        self.effect_catalog_list = QListWidget()
+        self.effect_catalog_list.setMinimumHeight(330)
+        self.effect_catalog_list.setMaximumHeight(460)
+        self.effect_catalog_items = {}
+        for effect in EFFECT_CATALOG:
+            item = QListWidgetItem("{}  ·  {}".format(effect["name"], effect["category"]))
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
+            item.setCheckState(Qt.Unchecked)
+            item.setData(Qt.UserRole, effect)
+            self.effect_catalog_list.addItem(item)
+            self.effect_catalog_items[effect["id"]] = item
+        layout.addWidget(self.effect_catalog_list)
+        self.effect_selected_label = QLabel("Выбери эффект, чтобы увидеть его настройки.")
+        layout.addWidget(self.effect_selected_label)
+        options = QHBoxLayout()
+        self.effect_catalog_duration = QSpinBox()
+        self.effect_catalog_duration.setRange(1, 3600)
+        self.effect_catalog_duration.setValue(5)
+        self.effect_catalog_duration.setSuffix(" сек")
+        self.effect_catalog_intensity = QSpinBox()
+        self.effect_catalog_intensity.setRange(1, 100)
+        self.effect_catalog_intensity.setValue(55)
+        self.effect_catalog_intensity.setSuffix(" %")
+        self.effect_catalog_animation = QComboBox()
+        self.effect_catalog_animation.addItems(["Pulse", "Flash", "Steady"])
+        options.addWidget(QLabel("Длительность"))
+        options.addWidget(self.effect_catalog_duration)
+        options.addWidget(QLabel("Интенсивность"))
+        options.addWidget(self.effect_catalog_intensity)
+        options.addWidget(QLabel("Анимация"))
+        options.addWidget(self.effect_catalog_animation)
+        layout.addLayout(options)
+        self.effect_search.textChanged.connect(self.filter_effect_catalog)
+        self.effect_category_filter.currentTextChanged.connect(self.filter_effect_catalog)
+        self.effect_catalog_list.currentItemChanged.connect(self.show_effect_catalog_details)
+        self.effect_catalog_list.itemChanged.connect(self.update_effect_catalog_count)
+        self.effect_catalog_count = QLabel("Выбрано: 0 / {}".format(len(EFFECT_CATALOG)))
+        layout.addWidget(self.effect_catalog_count)
+        layout.addWidget(self.button("Добавить отмеченные эффекты в сценарий", self.add_checked_catalog_effects))
+        layout.addWidget(self.button("Снять все галочки", self.clear_checked_catalog_effects))
+
+    def filter_effect_catalog(self, *_):
+        if not hasattr(self, "effect_catalog_list"):
+            return
+        query = self.effect_search.text().strip().casefold()
+        category = self.effect_category_filter.currentText()
+        for index in range(self.effect_catalog_list.count()):
+            item = self.effect_catalog_list.item(index)
+            data = item.data(Qt.UserRole) or {}
+            matches_query = query in data.get("name", "").casefold() or query in data.get("category", "").casefold()
+            matches_category = category == "Все категории" or data.get("category") == category
+            item.setHidden(not (matches_query and matches_category))
+
+    def show_effect_catalog_details(self, current, previous=None):
+        if not current:
+            return
+        data = current.data(Qt.UserRole) or {}
+        self.effect_selected_label.setText("{} — {}. Цветовая схема: {}".format(
+            data.get("name", "Эффект"), data.get("category", ""), data.get("color", "#397eae")))
+
+    def update_effect_catalog_count(self, *_):
+        if not hasattr(self, "effect_catalog_list"):
+            return
+        count = sum(self.effect_catalog_list.item(i).checkState() == Qt.Checked
+                    for i in range(self.effect_catalog_list.count()))
+        self.effect_catalog_count.setText("Выбрано: {} / {}".format(count, len(self.effect_catalog)))
+
+    def clear_checked_catalog_effects(self):
+        for item in self.effect_catalog_items.values():
+            item.setCheckState(Qt.Unchecked)
+        self.update_effect_catalog_count()
+
+    def add_checked_catalog_effects(self):
+        selected = [item.data(Qt.UserRole) for item in self.effect_catalog_items.values()
+                    if item.checkState() == Qt.Checked]
+        if not selected:
+            self.status.showMessage("Сначала отметь хотя бы один эффект")
+            return
+        for effect in selected:
+            self.add_timeline_item(effect["name"], "Effects", self.effect_catalog_duration.value())
+            item = self.timeline_list.currentItem()
+            data = item.data(Qt.UserRole) or {}
+            data.update({"effect_id": effect["id"], "intensity": self.effect_catalog_intensity.value(),
+                         "color": effect["color"], "animation": self.effect_catalog_animation.currentText()})
+            item.setData(Qt.UserRole, data)
+        self.status.showMessage("Добавлено эффектов в сценарий: {}".format(len(selected)))
+        if hasattr(self, "scenario_status"):
+            self.scenario_status.setText("Добавлено эффектов: {}".format(len(selected)))
 
     def build_scenario_builder(self):
         """Simple ordered action cards; timeline data remains an internal playback format."""
