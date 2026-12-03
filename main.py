@@ -696,7 +696,7 @@ class MaltaWindow(QMainWindow):
             ("Taskbar & Start", "⊞", "Control simulated taskbar, Start menu and desktop items."),
             ("Audio", "♫", "Импорт и воспроизведение собственных аудиодорожек."),
             ("Visual Effects", "✧", "Add visual effects to the contained simulation."),
-            ("Timeline", "▥", "Arrange events, tracks and durations in a visual sequence."),
+            ("Scenario", "▣", "Собери сценарий из простых карточек действий."),
             ("Learning", "?", "Guided lessons for building safe virtual simulations."),
             ("Virtual Files", "▧", "Manage project-owned virtual files."),
             ("Event Log", "≡", "Review actions performed in the virtual environment."),
@@ -708,6 +708,8 @@ class MaltaWindow(QMainWindow):
         self.nav.setCurrentRow(0)
 
         self.timeline = self.build_timeline()
+        self.timeline.hide()
+        self.build_scenario_builder()
         self.timeline_timer = QTimer(self)
         self.timeline_timer.setSingleShot(True)
         self.timeline_timer.timeout.connect(self._advance_timeline)
@@ -763,14 +765,14 @@ class MaltaWindow(QMainWindow):
             intro = QLabel("Добро пожаловать в Malta")
             intro.setObjectName("WelcomeHeading")
             page.body.addWidget(intro)
-            page.body.addWidget(QLabel("Malta — конструктор визуальных сценариев. Сначала создай проект, затем добавь окна, сообщения или эффекты и собери их на Timeline."))
+            page.body.addWidget(QLabel("Malta — конструктор визуальных сценариев. Добавляй готовые действия карточками, меняй их порядок и запускай симуляцию одной кнопкой. Никаких дорожек."))
             page.body.addWidget(self.button("1. Открыть виртуальный рабочий стол", lambda: self.select_tool("Процесс")))
             page.body.addWidget(self.button("2. Создать сообщение", lambda: self.select_tool("Messages")))
             page.body.addWidget(self.button("3. Добавить визуальный эффект", lambda: self.select_tool("Visual Effects")))
-            page.body.addWidget(self.button("4. Собрать сценарий", lambda: self.select_tool("Timeline")))
+            page.body.addWidget(self.button("4. Открыть конструктор сценария", lambda: self.select_tool("Scenario")))
             page.body.addWidget(self.button("Создать новый проект", lambda: self.project_action("New Project")))
             page.body.addWidget(QLabel("Быстрый порядок работы"))
-            page.body.addWidget(QLabel("• Создай элементы на страницах «Сообщения» и «Визуальные эффекты».\n• Нажми «Добавить в Timeline» на нужном элементе.\n• Перейди в «Таймлайн», расставь события и укажи длительность.\n• Нажми «Запустить сценарий», чтобы посмотреть результат внутри виртуального рабочего стола.\n• Сохрани проект через меню File → Save Project."))
+            page.body.addWidget(QLabel("• Создай элементы на страницах «Сообщения» и «Визуальные эффекты».\n• Добавь действия в конструкторе сценария.\n• Перетаскивай карточки, чтобы изменить порядок.\n• Нажми «Запустить симуляцию», чтобы посмотреть результат внутри виртуального рабочего стола.\n• Сохрани проект через меню File → Save Project."))
             page.body.addWidget(QLabel("Все эффекты и действия работают только внутри виртуального рабочего стола Malta и не меняют настоящую Windows."))
         elif name == "Процесс":
             self.desktop = VirtualDesktop()
@@ -864,7 +866,7 @@ class MaltaWindow(QMainWindow):
             timing.addWidget(self.text_duration)
             page.body.addLayout(timing)
             page.body.addWidget(self.button("Предпросмотр текстовой вставки", self.preview_text_clip))
-            page.body.addWidget(self.button("Добавить текстовый клип в Timeline", self.add_text_clip_to_timeline))
+            page.body.addWidget(self.button("Добавить сообщение в сценарий", self.add_text_clip_to_timeline))
             page.body.addWidget(QLabel("Редактор рамок — объекты виртуального рабочего стола"))
             self.frame_object_list = QListWidget()
             self.frame_object_list.setMaximumHeight(105)
@@ -901,7 +903,7 @@ class MaltaWindow(QMainWindow):
             layer_actions.addWidget(self.button("На передний план", lambda: self.change_frame_layer(1)))
             layer_actions.addWidget(self.button("На задний план", lambda: self.change_frame_layer(-1)))
             page.body.addLayout(layer_actions)
-            page.body.addWidget(self.button("Добавить выбранную рамку в Timeline", self.add_frame_object_to_timeline))
+            page.body.addWidget(self.button("Добавить выбранную рамку в сценарий", self.add_frame_object_to_timeline))
             page.body.addWidget(QLabel("Выбор на холсте синхронизируется со списком. Перетаскивайте рамку для перемещения; тяните за любую сторону или угол для изменения размера."))
             page.body.addWidget(QLabel("Обычные диалоговые окна"))
             page.body.addWidget(self.msg_type)
@@ -1163,6 +1165,89 @@ class MaltaWindow(QMainWindow):
         layout.addWidget(QLabel("Malta Visual Simulation Studio"))
         layout.addWidget(QLabel("Version " + APP_VERSION))
         return panel
+
+    def build_scenario_builder(self):
+        """Simple ordered action cards; timeline data remains an internal playback format."""
+        page = self.pages.get("Scenario")
+        if not page:
+            return
+        page.body.addWidget(QLabel("Добавляй карточки действий. Они выполняются сверху вниз в виртуальной среде Malta."))
+        page.body.addWidget(QLabel("Библиотека сценариев"))
+        library = QGridLayout()
+        presets = [
+            ("Окно-предупреждение", "Messages", 5),
+            ("Системное сообщение", "Messages", 6),
+            ("Мем-уведомление", "Messages", 5),
+            ("Имитация экрана блокировки", "Effects", 12),
+            ("Синий экран — симуляция", "Effects", 8),
+            ("Глитч-эффект", "Effects", 4),
+            ("Мерцание экрана", "Effects", 4),
+            ("Имитация обновления", "Effects", 15),
+            ("Окно загрузки", "Frames", 10),
+            ("Терминал — декорация", "Frames", 10),
+            ("Открыть виртуальный блокнот", "Desktop", 8),
+            ("Скрыть эффект / очистить сцену", "Effects", 2),
+        ]
+        for index, (label, track, duration) in enumerate(presets):
+            btn = self.button("+ " + label, lambda checked=False, n=label, t=track, d=duration: self.add_scenario_card(n, t, d))
+            library.addWidget(btn, index // 2, index % 2)
+        page.body.addLayout(library)
+        page.body.addWidget(QLabel("Мой сценарий — перетаскивай карточки для изменения порядка"))
+        self.timeline_list.setMinimumHeight(220)
+        self.timeline_list.setMaximumHeight(420)
+        self.timeline_list.setDragDropMode(QListWidget.InternalMove)
+        self.timeline_list.setDefaultDropAction(Qt.MoveAction)
+        page.body.addWidget(self.timeline_list)
+        controls = QHBoxLayout()
+        self.scenario_duration = QSpinBox()
+        self.scenario_duration.setRange(1, 3600)
+        self.scenario_duration.setValue(5)
+        self.scenario_duration.setSuffix(" сек.")
+        controls.addWidget(QLabel("Длительность выбранного действия"))
+        controls.addWidget(self.scenario_duration)
+        controls.addWidget(self.button("Применить", self._apply_scenario_duration))
+        page.body.addLayout(controls)
+        actions = QHBoxLayout()
+        actions.addWidget(self.button("↑ Выше", lambda: self.move_timeline_event(-1)))
+        actions.addWidget(self.button("↓ Ниже", lambda: self.move_timeline_event(1)))
+        actions.addWidget(self.button("Удалить", self.remove_timeline_event))
+        page.body.addLayout(actions)
+        playback = QHBoxLayout()
+        playback.addWidget(self.button("▶ Запустить симуляцию", self.play_timeline))
+        playback.addWidget(self.button("Ⅱ Пауза", self.pause_timeline))
+        playback.addWidget(self.button("■ Стоп", self.stop_timeline))
+        page.body.addLayout(playback)
+        self.scenario_status = QLabel("Сценарий пока пуст. Выбери действие выше.")
+        self.scenario_status.setObjectName("PageDescription")
+        page.body.addWidget(self.scenario_status)
+        page.body.addWidget(QLabel("Важно: все «винлокеры», мем-вирусы и системные экраны здесь являются только визуальными постановками. Они не блокируют настоящую Windows, ввод или доступ к файлам."))
+        self.timeline_list.currentRowChanged.connect(self._sync_scenario_duration)
+        self.timeline_list.model().rowsMoved.connect(lambda *args: self.refresh_timeline_labels())
+
+    def add_scenario_card(self, name, track, duration):
+        if name == "Скрыть эффект / очистить сцену":
+            self.add_timeline_item(name, "Effects", duration)
+        else:
+            self.add_timeline_item(name, track, duration)
+        if hasattr(self, "scenario_status"):
+            self.scenario_status.setText("Добавлено: " + name + ". Карточку можно перетащить в другое место.")
+
+    def _sync_scenario_duration(self, row):
+        if row < 0 or not hasattr(self, "scenario_duration"):
+            return
+        data = self.timeline_list.item(row).data(Qt.UserRole) or {}
+        self.scenario_duration.setValue(max(1, int(data.get("duration", 5))))
+
+    def _apply_scenario_duration(self):
+        row = self.timeline_list.currentRow()
+        if row < 0:
+            return
+        item = self.timeline_list.item(row)
+        data = item.data(Qt.UserRole) or {}
+        data["duration"] = self.scenario_duration.value()
+        item.setData(Qt.UserRole, data)
+        self.refresh_timeline_labels()
+        self.scenario_status.setText("Длительность действия обновлена.")
 
     def build_timeline(self):
         panel = QFrame()
