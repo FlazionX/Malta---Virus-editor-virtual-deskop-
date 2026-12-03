@@ -61,69 +61,79 @@ class TitleBar(QFrame):
 
 
 class FrameObject(QLabel):
-    """Selectable, movable and resizable frame contained by the Malta virtual desktop."""
+    """Selectable frame with eight-direction resizing, confined to the virtual desktop."""
+    HANDLE = 11
     def __init__(self, desktop, text, style, on_select, object_id):
         super().__init__(text, desktop)
-        self.desktop = desktop
-        self.object_id = object_id
-        self.style_data = dict(style)
-        self.on_select = on_select
-        self.drag_origin = None
-        self.start_geometry = None
-        self.resize_mode = False
-        self.setAlignment(Qt.AlignCenter)
-        self.setWordWrap(True)
-        self.setMinimumSize(90, 48)
-        self.setGeometry(90, 90, 340, 120)
-        self.setCursor(Qt.OpenHandCursor)
-        self.apply_style()
-        self.show()
+        self.desktop, self.object_id = desktop, object_id
+        self.style_data, self.on_select = dict(style or {}), on_select
+        self.drag_origin = self.start_geometry = None
+        self.resize_edges = set()
+        self.setAlignment(Qt.AlignCenter); self.setWordWrap(True)
+        self.setMinimumSize(90, 48); self.setGeometry(90, 90, 340, 120)
+        self.setMouseTracking(True); self.apply_style(); self.show()
 
     def apply_style(self, selected=False):
-        family = self.style_data.get("font_family", "Segoe UI")
-        size = max(8, min(72, int(self.style_data.get("font_size", 17))))
-        foreground = self.style_data.get("text_color") or "#ffffff"
-        background = self.style_data.get("background_color") or "#24577d"
-        border = self.style_data.get("border_color") or "#163b58"
-        width = max(0, min(12, int(self.style_data.get("border_width", 3))))
-        outline = "2px dashed #2679bd" if selected else f"{width}px solid {border}"
+        self.selected = bool(selected)
+        d = self.style_data
+        family = d.get("font_family", "Segoe UI")
+        size = max(8, min(72, int(d.get("font_size", 17))))
+        fg, bg = d.get("text_color") or "#ffffff", d.get("background_color") or "#24577d"
+        border = d.get("border_color") or "#163b58"
+        bw = max(0, min(12, int(d.get("border_width", 3))))
+        padding = max(0, min(60, int(d.get("padding", 12))))
+        outline = "2px dashed #2679bd" if self.selected else f"{bw}px solid {border}"
         self.setFont(QFont(family, size, QFont.DemiBold))
-        self.setStyleSheet(
-            "QLabel { color: %s; background: %s; border: %s; padding: 12px; }" %
-            (foreground, background, outline))
+        self.setStyleSheet("QLabel { color:%s; background:%s; border:%s; padding:%dpx; }" %
+                           (fg, bg, outline, padding))
+
+    def _edges_at(self, p):
+        edges=set()
+        if p.x() <= self.HANDLE: edges.add("left")
+        elif p.x() >= self.width()-self.HANDLE: edges.add("right")
+        if p.y() <= self.HANDLE: edges.add("top")
+        elif p.y() >= self.height()-self.HANDLE: edges.add("bottom")
+        return edges
+
+    def _set_edge_cursor(self, edges):
+        if edges in ({"left","top"},{"right","bottom"}): c=Qt.SizeFDiagCursor
+        elif edges in ({"right","top"},{"left","bottom"}): c=Qt.SizeBDiagCursor
+        elif "left" in edges or "right" in edges: c=Qt.SizeHorCursor
+        elif "top" in edges or "bottom" in edges: c=Qt.SizeVerCursor
+        else: c=Qt.OpenHandCursor
+        self.setCursor(c)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.on_select(self)
-            self.drag_origin = event.globalPosition().toPoint()
-            self.start_geometry = self.geometry()
-            self.resize_mode = (self.width() - event.position().x() <= 18 and
-                                self.height() - event.position().y() <= 18)
-            self.setCursor(Qt.SizeFDiagCursor if self.resize_mode else Qt.ClosedHandCursor)
-            event.accept()
-            return
+            self.drag_origin=event.globalPosition().toPoint()
+            self.start_geometry=self.geometry()
+            self.resize_edges=self._edges_at(event.position().toPoint())
+            event.accept(); return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.drag_origin is not None and event.buttons() & Qt.LeftButton:
-            delta = event.globalPosition().toPoint() - self.drag_origin
-            g = self.start_geometry
-            if self.resize_mode:
-                width = max(90, min(self.desktop.width() - g.x(), g.width() + delta.x()))
-                height = max(48, min(self.desktop.height() - g.y(), g.height() + delta.y()))
-                self.setGeometry(g.x(), g.y(), width, height)
+            delta=event.globalPosition().toPoint()-self.drag_origin
+            g=self.start_geometry
+            l,t,r,b=g.x(),g.y(),g.x()+g.width(),g.y()+g.height()
+            if "left" in self.resize_edges: l=min(r-90,max(0,l+delta.x()))
+            if "right" in self.resize_edges: r=max(l+90,min(self.desktop.width(),r+delta.x()))
+            if "top" in self.resize_edges: t=min(b-48,max(0,t+delta.y()))
+            if "bottom" in self.resize_edges: b=max(t+48,min(self.desktop.height(),b+delta.y()))
+            if self.resize_edges: self.setGeometry(l,t,r-l,b-t)
             else:
-                x = max(0, min(self.desktop.width() - self.width(), g.x() + delta.x()))
-                y = max(0, min(self.desktop.height() - self.height(), g.y() + delta.y()))
-                self.move(x, y)
-            event.accept()
-            return
+                self.move(max(0,min(self.desktop.width()-g.width(),g.x()+delta.x())),
+                          max(0,min(self.desktop.height()-g.height(),g.y()+delta.y())))
+            event.accept(); return
+        self._set_edge_cursor(self._edges_at(event.position().toPoint()))
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        self.drag_origin = None
-        self.start_geometry = None
-        self.setCursor(Qt.OpenHandCursor)
+        self.drag_origin=self.start_geometry=None
+        self.resize_edges=set()
+        self._set_edge_cursor(self._edges_at(event.position().toPoint()))
+        if self.desktop.selection_callback: self.desktop.selection_callback(self)
         super().mouseReleaseEvent(event)
 
 
@@ -145,6 +155,7 @@ class VirtualDesktop(QFrame):
         self.windows = []
         self.frame_objects = []
         self.selected_frame_object = None
+        self.selection_callback = None
         self.next_frame_id = 1
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -226,6 +237,9 @@ class VirtualDesktop(QFrame):
         object_id = self.next_frame_id
         self.next_frame_id += 1
         obj = FrameObject(self, text, style, self.select_frame_object, object_id)
+        if geometry is None:
+            offset = (len(self.frame_objects) % 8) * 28
+            geometry = [70 + offset, 65 + offset, 340, 120]
         if geometry and len(geometry) == 4:
             x, y, width, height = [int(v) for v in geometry]
             width = max(90, min(self.width(), width))
@@ -239,9 +253,30 @@ class VirtualDesktop(QFrame):
         return obj
 
     def select_frame_object(self, obj):
+        if obj not in self.frame_objects: return
         self.selected_frame_object = obj
         for candidate in self.frame_objects:
             candidate.apply_style(selected=(candidate is obj))
+        if self.selection_callback: self.selection_callback(obj)
+
+    def duplicate_frame_object(self, obj=None):
+        source = obj or self.selected_frame_object
+        if source not in self.frame_objects: return None
+        g = source.geometry()
+        x = min(max(0, g.x()+24), max(0, self.width()-g.width()))
+        y = min(max(0, g.y()+24), max(0, self.height()-g.height()))
+        return self.add_frame_object(source.text(), dict(source.style_data),
+                                     [x,y,g.width(),g.height()])
+
+    def move_frame_object_layer(self, obj, direction):
+        if obj not in self.frame_objects: return
+        i=self.frame_objects.index(obj)
+        target=max(0,min(len(self.frame_objects)-1,i+int(direction)))
+        if target==i: return
+        self.frame_objects.pop(i); self.frame_objects.insert(target,obj)
+        for item in self.frame_objects: item.lower()
+        obj.raise_()
+        self.select_frame_object(obj)
 
     def remove_frame_object(self, obj):
         if obj not in self.frame_objects:
@@ -292,7 +327,7 @@ class VirtualDesktop(QFrame):
         self.effect_overlay.setGeometry(self.rect().adjusted(35, 35, -35, -35))
         self.effect_overlay.show()
         self.effect_overlay.raise_()
-        if animation in ("Pulse", "Flash") or effect in ("Screen flicker", "Screen glitch", "RGB shift"):
+        if animation in ("Pulse", "Flash") or effect in ("Screen Flicker", "Pixel Corruption", "VHS / RGB Split", "CRT Scanlines"):
             self.effect_flash_timer.start(max(70, 300 - int(intensity * 2)))
         self.effect_hide_timer.start(max(1, int(duration)) * 1000)
         self.notice("Preview effect: " + effect)
@@ -648,6 +683,7 @@ class MaltaWindow(QMainWindow):
             page.body.addWidget(QLabel("All simulated system controls are contained inside Malta."))
         elif name == "Процесс":
             self.desktop = VirtualDesktop()
+            self.desktop.selection_callback = self.on_frame_canvas_selection
             page.body.addWidget(self.desktop, 1)
             row = QHBoxLayout()
             row.addWidget(self.button("Open File Explorer", lambda: self.desktop.open_app("File Explorer")))
@@ -723,12 +759,26 @@ class MaltaWindow(QMainWindow):
             self.frame_object_text = QLineEdit("Новая рамка")
             page.body.addWidget(QLabel("Текст выбранной рамки"))
             page.body.addWidget(self.frame_object_text)
+            geometry_row = QHBoxLayout()
+            self.frame_x=QSpinBox(); self.frame_x.setRange(0,10000); self.frame_x.setPrefix("X ")
+            self.frame_y=QSpinBox(); self.frame_y.setRange(0,10000); self.frame_y.setPrefix("Y ")
+            self.frame_w=QSpinBox(); self.frame_w.setRange(90,10000); self.frame_w.setPrefix("W ")
+            self.frame_h=QSpinBox(); self.frame_h.setRange(48,10000); self.frame_h.setPrefix("H ")
+            for c in (self.frame_x,self.frame_y,self.frame_w,self.frame_h): geometry_row.addWidget(c)
+            page.body.addWidget(QLabel("Позиция и размер (px)"))
+            page.body.addLayout(geometry_row)
+            for c in (self.frame_x,self.frame_y,self.frame_w,self.frame_h): c.editingFinished.connect(self.update_frame_geometry)
             frame_actions = QHBoxLayout()
             frame_actions.addWidget(self.button("Добавить рамку", self.create_frame_object))
             frame_actions.addWidget(self.button("Применить", self.apply_frame_object))
+            frame_actions.addWidget(self.button("Дублировать", self.duplicate_frame_object))
             frame_actions.addWidget(self.button("Удалить", self.delete_frame_object))
             page.body.addLayout(frame_actions)
-            page.body.addWidget(QLabel("Выберите объект в списке или нажмите на рамку на виртуальном экране. Перетаскивайте для перемещения; тяните за правый нижний угол для изменения размера."))
+            layer_actions=QHBoxLayout()
+            layer_actions.addWidget(self.button("На передний план", lambda: self.change_frame_layer(1)))
+            layer_actions.addWidget(self.button("На задний план", lambda: self.change_frame_layer(-1)))
+            page.body.addLayout(layer_actions)
+            page.body.addWidget(QLabel("Выбор на холсте синхронизируется со списком. Перетаскивайте рамку для перемещения; тяните за любую сторону или угол для изменения размера."))
             page.body.addWidget(QLabel("Обычные диалоговые окна"))
             page.body.addWidget(self.msg_type)
             page.body.addWidget(self.button("Предпросмотр диалогового окна", self.preview_message))
@@ -867,7 +917,7 @@ class MaltaWindow(QMainWindow):
         elif name == "Visual Effects":
             page.body.addWidget(QLabel("Конструктор визуальных сценариев в стиле 2014–2018. Предпросмотр действует только внутри Malta."))
             self.effect_choice = QComboBox()
-            self.effect_choice.addItems(["Screen glitch", "Screen flicker", "RGB shift", "Window shake", "Fake notification", "Blue screen simulation", "Pixel noise", "Color inversion", "Warning overlay"])
+            self.effect_choice.addItems(["Windows 10 Blue Screen (2015)", "CRT Scanlines", "VHS / RGB Split", "Pixel Corruption", "Screen Flicker", "Aero Glass Overlay", "Fake System Error (2014–2018)", "Windows Update Screen (simulation)", "Color Inversion", "Desktop Warning"])
             page.body.addWidget(QLabel("Тип эффекта"))
             page.body.addWidget(self.effect_choice)
             self.effect_intensity = QSpinBox()
@@ -1315,12 +1365,46 @@ class MaltaWindow(QMainWindow):
             self.frame_object_list.setCurrentRow(select_index)
         self.frame_object_list.blockSignals(False)
 
-    def select_frame_from_list(self, row):
-        if not self.desktop or row < 0 or row >= len(self.desktop.frame_objects):
-            return
-        obj = self.desktop.frame_objects[row]
-        self.desktop.select_frame_object(obj)
+    def on_frame_canvas_selection(self, obj):
+        if not hasattr(self, "frame_object_list") or not self.desktop or obj not in self.desktop.frame_objects: return
+        index=self.desktop.frame_objects.index(obj)
+        self._refresh_frame_object_list(index)
         self.frame_object_text.setText(obj.text())
+        g=obj.geometry()
+        for c,v in ((self.frame_x,g.x()),(self.frame_y,g.y()),(self.frame_w,g.width()),(self.frame_h,g.height())):
+            c.blockSignals(True); c.setValue(v); c.blockSignals(False)
+        d=obj.style_data
+        self.text_font.setCurrentFont(QFont(d.get("font_family","Segoe UI")))
+        self.text_font_size.setValue(int(d.get("font_size",17)))
+        self.text_color=d.get("text_color","#ffffff")
+        self.text_background=d.get("background_color","")
+        self.text_border_color=d.get("border_color","")
+        self.text_border_width.setValue(int(d.get("border_width",3)))
+
+    def select_frame_from_list(self, row):
+        if not self.desktop or row < 0 or row >= len(self.desktop.frame_objects): return
+        self.desktop.select_frame_object(self.desktop.frame_objects[row])
+
+    def update_frame_geometry(self):
+        if not self.desktop or not self.desktop.selected_frame_object: return
+        obj=self.desktop.selected_frame_object
+        w=min(self.frame_w.value(),max(90,self.desktop.width()))
+        h=min(self.frame_h.value(),max(48,self.desktop.height()))
+        x=min(self.frame_x.value(),max(0,self.desktop.width()-w))
+        y=min(self.frame_y.value(),max(0,self.desktop.height()-h))
+        obj.setGeometry(x,y,w,h)
+        self.on_frame_canvas_selection(obj)
+
+    def duplicate_frame_object(self):
+        if not self.desktop or not self.desktop.selected_frame_object: return
+        obj=self.desktop.duplicate_frame_object()
+        if obj: self._refresh_frame_object_list(self.desktop.frame_objects.index(obj))
+
+    def change_frame_layer(self, direction):
+        if not self.desktop or not self.desktop.selected_frame_object: return
+        obj=self.desktop.selected_frame_object
+        self.desktop.move_frame_object_layer(obj,direction)
+        self._refresh_frame_object_list(self.desktop.frame_objects.index(obj))
 
     def create_frame_object(self):
         if not self.desktop:
@@ -1341,6 +1425,7 @@ class MaltaWindow(QMainWindow):
             obj.setText(text)
         obj.style_data = self._text_clip_style()
         obj.apply_style(selected=True)
+        self.update_frame_geometry()
         index = self.desktop.frame_objects.index(obj)
         self._refresh_frame_object_list(index)
         self.log("Изменены текст и оформление выбранной рамки")
