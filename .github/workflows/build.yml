@@ -20,7 +20,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
       - name: Compile Python sources
-        run: python -m compileall -q main.py smoke_test.py
+        run: python -m compileall -q main.py effect_catalog.py smoke_test.py
       - name: Run headless application smoke test
         env:
           QT_QPA_PLATFORM: offscreen
@@ -34,7 +34,7 @@ jobs:
           Start-Sleep -Seconds 12
           $process.Refresh()
           if ($process.HasExited) {
-            throw "Malta.exe exited during startup (exit code: $($process.ExitCode))"
+            throw "KranGenerator.exe exited during startup (exit code: $($process.ExitCode))"
           }
           Stop-Process -Id $process.Id -Force
       - name: Package complete application folder
