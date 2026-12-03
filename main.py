@@ -662,6 +662,7 @@ class MaltaWindow(QMainWindow):
         self.timeline_timer.timeout.connect(self._advance_timeline)
         self.timeline_playing = False
         self.timeline_remaining_ms = 0
+        self.timeline_frame_objects = []
         root.addWidget(self.timeline)
         self.status = QStatusBar()
         self.status.showMessage("Ready  |  Virtual environment stopped")
@@ -838,6 +839,7 @@ class MaltaWindow(QMainWindow):
             layer_actions.addWidget(self.button("На передний план", lambda: self.change_frame_layer(1)))
             layer_actions.addWidget(self.button("На задний план", lambda: self.change_frame_layer(-1)))
             page.body.addLayout(layer_actions)
+            page.body.addWidget(self.button("Добавить выбранную рамку в Timeline", self.add_frame_object_to_timeline))
             page.body.addWidget(QLabel("Выбор на холсте синхронизируется со списком. Перетаскивайте рамку для перемещения; тяните за любую сторону или угол для изменения размера."))
             page.body.addWidget(QLabel("Обычные диалоговые окна"))
             page.body.addWidget(self.msg_type)
@@ -1008,7 +1010,7 @@ class MaltaWindow(QMainWindow):
             page.body.addWidget(QLabel("Build a sequence from tracks. Select an event to edit or move it."))
             controls = QHBoxLayout()
             self.timeline_track = QComboBox()
-            self.timeline_track.addItems(["Effects", "Audio", "Messages", "Desktop"])
+            self.timeline_track.addItems(["Effects", "Audio", "Messages", "Frames", "Desktop"])
             self.timeline_duration = QSpinBox()
             self.timeline_duration.setRange(1, 3600)
             self.timeline_duration.setValue(5)
@@ -1223,6 +1225,8 @@ class MaltaWindow(QMainWindow):
             self.stop_audio()
         if self.desktop:
             self.desktop.stop_effect_preview()
+            for frame_obj in list(self.timeline_frame_objects):
+                self._remove_timeline_frame_object(frame_obj)
         if hasattr(self, "timeline_play_status"):
             self.timeline_play_status.setText("Сценарий остановлен")
         self.status.showMessage("Воспроизведение сценария остановлено")
@@ -1254,6 +1258,14 @@ class MaltaWindow(QMainWindow):
                                   if self.timeline_playing and self.timeline_list.currentRow() == r else None)
             else:
                 self.desktop.show_simulated_message(name, "Событие из таймлайна Malta", "Information")
+        elif track == "Frames":
+            geometry = data.get("frame_geometry", [80, 80, 340, 120])
+            style = data.get("frame_style", {})
+            frame_text = data.get("frame_text", name)
+            frame_obj = self.desktop.add_frame_object(frame_text, style, geometry)
+            self.timeline_frame_objects.append(frame_obj)
+            QTimer.singleShot(duration * 1000, lambda obj=frame_obj:
+                              self._remove_timeline_frame_object(obj))
         elif track == "Desktop":
             self.desktop.open_app(name)
         elif track == "Audio":
@@ -1298,7 +1310,8 @@ class MaltaWindow(QMainWindow):
                 "duration": int(data.get("duration", 5)),
                 **{key: data[key] for key in ("text_clip", "text", "frame", "start_time", "clip_duration",
                    "font_family", "font_size", "text_color", "background_color", "border_color",
-                   "border_width") if key in data},
+                   "border_width", "frame_event", "frame_text", "frame_style", "frame_geometry")
+                   if key in data},
             })
         return snapshot
 
@@ -1470,6 +1483,29 @@ class MaltaWindow(QMainWindow):
         obj=self.desktop.selected_frame_object
         self.desktop.move_frame_object_layer(obj,direction)
         self._refresh_frame_object_list(self.desktop.frame_objects.index(obj))
+
+    def _remove_timeline_frame_object(self, obj):
+        if obj in self.timeline_frame_objects:
+            self.timeline_frame_objects.remove(obj)
+        if self.desktop and obj in self.desktop.frame_objects:
+            self.desktop.remove_frame_object(obj)
+
+    def add_frame_object_to_timeline(self):
+        if not self.desktop or not self.desktop.selected_frame_object:
+            self.status.showMessage("Сначала выберите рамку")
+            return
+        obj = self.desktop.selected_frame_object
+        g = obj.geometry()
+        name = "Frame: " + (obj.text().replace("\n", " ")[:28] or "Untitled")
+        duration = self.timeline_duration.value() if hasattr(self, "timeline_duration") else 5
+        self.add_timeline_item(name, "Frames", duration)
+        item = self.timeline_list.currentItem()
+        data = item.data(Qt.UserRole) or {}
+        data.update({"frame_event": True, "frame_text": obj.text(),
+                     "frame_style": dict(obj.style_data),
+                     "frame_geometry": [g.x(), g.y(), g.width(), g.height()]})
+        item.setData(Qt.UserRole, data)
+        self.log("Рамка добавлена в Timeline как отдельное событие")
 
     def create_frame_preset(self):
         if not self.desktop:
