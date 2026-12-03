@@ -648,7 +648,6 @@ class Page(QWidget):
         self.body = QVBoxLayout(self.content)
         self.body.setContentsMargins(1, 4, 8, 8)
         self.body.setSpacing(10)
-        self.body.addStretch(1)
         self.scroll.setWidget(self.content)
         layout.addWidget(self.scroll, 1)
 
@@ -755,6 +754,9 @@ class MaltaWindow(QMainWindow):
         self.pages[name] = page
         self.stack.addWidget(page)
         self.configure_page(name, page)
+        for label in page.findChildren(QLabel):
+            label.setWordWrap(True)
+        page.body.addStretch(1)
 
     def configure_page(self, name, page):
         if name == "Dashboard":
