@@ -315,8 +315,19 @@ class VirtualDesktop(QFrame):
         for entry in objects if isinstance(objects, list) else []:
             if not isinstance(entry, dict):
                 continue
-            self.add_frame_object(entry.get("text", "Frame text"),
-                                  entry.get("style", {}), entry.get("geometry"))
+            style = entry.get("style", {})
+            if not isinstance(style, dict):
+                style = {}
+            geometry = entry.get("geometry")
+            if not isinstance(geometry, (list, tuple)) or len(geometry) != 4:
+                geometry = None
+            else:
+                try:
+                    geometry = [int(value) for value in geometry]
+                except (TypeError, ValueError, OverflowError):
+                    geometry = None
+            self.add_frame_object(str(entry.get("text", "Frame text"))[:2000],
+                                  style, geometry)
         if self.frame_objects:
             self.select_frame_object(self.frame_objects[-1])
 
@@ -2250,7 +2261,7 @@ class MaltaWindow(QMainWindow):
                 self.virtual_file_list.addItems([str(entry)[:240] for entry in saved_virtual_files])
             self.project_label.setText(self.project_name)
             if self.desktop:
-                self.desktop.restore_frame_objects(data.get("frame_objects", []))
+                self.desktop.restore_frame_objects(frame_data)
                 state = data.get("desktop_state", {})
                 if isinstance(state, dict):
                     saved_inputs = state.get("input_settings", {})
@@ -2269,7 +2280,7 @@ class MaltaWindow(QMainWindow):
             self.timeline_list.clear()
             for entry in data.get("timeline", []):
                 if isinstance(entry, dict):
-                    item = QListWidgetItem(entry.get("text", "Timeline event"))
+                    item = QListWidgetItem(str(entry.get("text", "Timeline event")))
                     item.setData(Qt.UserRole, entry.get("data", {}))
                     self.timeline_list.addItem(item)
                 else:
