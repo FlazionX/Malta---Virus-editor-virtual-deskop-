@@ -60,6 +60,73 @@ class TitleBar(QFrame):
         self.drag_offset = None
 
 
+class FrameObject(QLabel):
+    """Selectable, movable and resizable frame contained by the Malta virtual desktop."""
+    def __init__(self, desktop, text, style, on_select, object_id):
+        super().__init__(text, desktop)
+        self.desktop = desktop
+        self.object_id = object_id
+        self.style_data = dict(style)
+        self.on_select = on_select
+        self.drag_origin = None
+        self.start_geometry = None
+        self.resize_mode = False
+        self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(True)
+        self.setMinimumSize(90, 48)
+        self.setGeometry(90, 90, 340, 120)
+        self.setCursor(Qt.OpenHandCursor)
+        self.apply_style()
+        self.show()
+
+    def apply_style(self, selected=False):
+        family = self.style_data.get("font_family", "Segoe UI")
+        size = max(8, min(72, int(self.style_data.get("font_size", 17))))
+        foreground = self.style_data.get("text_color") or "#ffffff"
+        background = self.style_data.get("background_color") or "#24577d"
+        border = self.style_data.get("border_color") or "#163b58"
+        width = max(0, min(12, int(self.style_data.get("border_width", 3))))
+        outline = "2px dashed #2679bd" if selected else f"{width}px solid {border}"
+        self.setFont(QFont(family, size, QFont.DemiBold))
+        self.setStyleSheet(
+            "QLabel { color: %s; background: %s; border: %s; padding: 12px; }" %
+            (foreground, background, outline))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.on_select(self)
+            self.drag_origin = event.globalPosition().toPoint()
+            self.start_geometry = self.geometry()
+            self.resize_mode = (self.width() - event.position().x() <= 18 and
+                                self.height() - event.position().y() <= 18)
+            self.setCursor(Qt.SizeFDiagCursor if self.resize_mode else Qt.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag_origin is not None and event.buttons() & Qt.LeftButton:
+            delta = event.globalPosition().toPoint() - self.drag_origin
+            g = self.start_geometry
+            if self.resize_mode:
+                width = max(90, min(self.desktop.width() - g.x(), g.width() + delta.x()))
+                height = max(48, min(self.desktop.height() - g.y(), g.height() + delta.y()))
+                self.setGeometry(g.x(), g.y(), width, height)
+            else:
+                x = max(0, min(self.desktop.width() - self.width(), g.x() + delta.x()))
+                y = max(0, min(self.desktop.height() - self.height(), g.y() + delta.y()))
+                self.move(x, y)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self.drag_origin = None
+        self.start_geometry = None
+        self.setCursor(Qt.OpenHandCursor)
+        super().mouseReleaseEvent(event)
+
+
 class VirtualDesktop(QFrame):
     """A contained desktop simulation. It never controls the host Windows shell."""
     def __init__(self):
@@ -76,6 +143,9 @@ class VirtualDesktop(QFrame):
         }
         self.icons_enabled = True
         self.windows = []
+        self.frame_objects = []
+        self.selected_frame_object = None
+        self.next_frame_id = 1
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -150,6 +220,63 @@ class VirtualDesktop(QFrame):
         self.clock_timer.timeout.connect(self.update_clock)
         self.clock_timer.start(1000)
         self.update_clock()
+
+    def add_frame_object(self, text, style=None, geometry=None):
+        style = dict(style or {})
+        object_id = self.next_frame_id
+        self.next_frame_id += 1
+        obj = FrameObject(self, text, style, self.select_frame_object, object_id)
+        if geometry and len(geometry) == 4:
+            x, y, width, height = [int(v) for v in geometry]
+            width = max(90, min(self.width(), width))
+            height = max(48, min(self.height(), height))
+            x = max(0, min(self.width() - width, x))
+            y = max(0, min(self.height() - height, y))
+            obj.setGeometry(x, y, width, height)
+        self.frame_objects.append(obj)
+        self.select_frame_object(obj)
+        self.notice("Frame object added to the virtual desktop")
+        return obj
+
+    def select_frame_object(self, obj):
+        self.selected_frame_object = obj
+        for candidate in self.frame_objects:
+            candidate.apply_style(selected=(candidate is obj))
+
+    def remove_frame_object(self, obj):
+        if obj not in self.frame_objects:
+            return
+        self.frame_objects.remove(obj)
+        if self.selected_frame_object is obj:
+            self.selected_frame_object = None
+        obj.deleteLater()
+        if self.frame_objects:
+            self.select_frame_object(self.frame_objects[-1])
+
+    def export_frame_objects(self):
+        result = []
+        for obj in self.frame_objects:
+            g = obj.geometry()
+            result.append({
+                "text": obj.text(),
+                "style": dict(obj.style_data),
+                "geometry": [g.x(), g.y(), g.width(), g.height()],
+            })
+        return result
+
+    def restore_frame_objects(self, objects):
+        for obj in list(self.frame_objects):
+            obj.deleteLater()
+        self.frame_objects.clear()
+        self.selected_frame_object = None
+        self.next_frame_id = 1
+        for entry in objects if isinstance(objects, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            self.add_frame_object(entry.get("text", "Frame text"),
+                                  entry.get("style", {}), entry.get("geometry"))
+        if self.frame_objects:
+            self.select_frame_object(self.frame_objects[-1])
 
     def preview_effect(self, effect, duration=5, intensity=50, color="#397eae", animation="Pulse"):
         self.effect_flash_timer.stop()
@@ -588,6 +715,20 @@ class MaltaWindow(QMainWindow):
             page.body.addLayout(timing)
             page.body.addWidget(self.button("Предпросмотр текстовой вставки", self.preview_text_clip))
             page.body.addWidget(self.button("Добавить текстовый клип в Timeline", self.add_text_clip_to_timeline))
+            page.body.addWidget(QLabel("Редактор рамок — объекты виртуального рабочего стола"))
+            self.frame_object_list = QListWidget()
+            self.frame_object_list.setMaximumHeight(105)
+            self.frame_object_list.currentRowChanged.connect(self.select_frame_from_list)
+            page.body.addWidget(self.frame_object_list)
+            self.frame_object_text = QLineEdit("Новая рамка")
+            page.body.addWidget(QLabel("Текст выбранной рамки"))
+            page.body.addWidget(self.frame_object_text)
+            frame_actions = QHBoxLayout()
+            frame_actions.addWidget(self.button("Добавить рамку", self.create_frame_object))
+            frame_actions.addWidget(self.button("Применить", self.apply_frame_object))
+            frame_actions.addWidget(self.button("Удалить", self.delete_frame_object))
+            page.body.addLayout(frame_actions)
+            page.body.addWidget(QLabel("Выберите объект в списке или нажмите на рамку на виртуальном экране. Перетаскивайте для перемещения; тяните за правый нижний угол для изменения размера."))
             page.body.addWidget(QLabel("Обычные диалоговые окна"))
             page.body.addWidget(self.msg_type)
             page.body.addWidget(self.button("Предпросмотр диалогового окна", self.preview_message))
@@ -1162,6 +1303,58 @@ class MaltaWindow(QMainWindow):
         self.refresh_timeline_labels()
         self.log("Timeline event reordered")
 
+    def _refresh_frame_object_list(self, select_index=None):
+        if not hasattr(self, "frame_object_list"):
+            return
+        self.frame_object_list.blockSignals(True)
+        self.frame_object_list.clear()
+        if self.desktop:
+            for index, obj in enumerate(self.desktop.frame_objects):
+                self.frame_object_list.addItem("Frame {} — {}".format(index + 1, obj.text()[:28]))
+        if select_index is not None and 0 <= select_index < self.frame_object_list.count():
+            self.frame_object_list.setCurrentRow(select_index)
+        self.frame_object_list.blockSignals(False)
+
+    def select_frame_from_list(self, row):
+        if not self.desktop or row < 0 or row >= len(self.desktop.frame_objects):
+            return
+        obj = self.desktop.frame_objects[row]
+        self.desktop.select_frame_object(obj)
+        self.frame_object_text.setText(obj.text())
+
+    def create_frame_object(self):
+        if not self.desktop:
+            self.select_tool("Процесс")
+        text = self.frame_object_text.text().strip() or "Новая рамка"
+        obj = self.desktop.add_frame_object(text, self._text_clip_style())
+        self._refresh_frame_object_list(self.desktop.frame_objects.index(obj))
+        self.frame_object_text.setText(obj.text())
+        self.log("Создан объект рамки на виртуальном рабочем столе")
+
+    def apply_frame_object(self):
+        if not self.desktop or not self.desktop.selected_frame_object:
+            self.status.showMessage("Сначала выберите рамку на виртуальном экране")
+            return
+        obj = self.desktop.selected_frame_object
+        text = self.frame_object_text.text().strip()
+        if text:
+            obj.setText(text)
+        obj.style_data = self._text_clip_style()
+        obj.apply_style(selected=True)
+        index = self.desktop.frame_objects.index(obj)
+        self._refresh_frame_object_list(index)
+        self.log("Изменены текст и оформление выбранной рамки")
+
+    def delete_frame_object(self):
+        if not self.desktop or not self.desktop.selected_frame_object:
+            self.status.showMessage("Нет выбранной рамки")
+            return
+        self.desktop.remove_frame_object(self.desktop.selected_frame_object)
+        self._refresh_frame_object_list(
+            len(self.desktop.frame_objects) - 1 if self.desktop.frame_objects else None)
+        self.frame_object_text.clear()
+        self.log("Объект рамки удалён")
+
     def choose_text_color(self, target):
         current = {"text": self.text_color, "background": self.text_background or "#202020",
                    "border": self.text_border_color or "#777777"}[target]
@@ -1699,6 +1892,7 @@ class MaltaWindow(QMainWindow):
                           "data": self.timeline_list.item(i).data(Qt.UserRole) or {}}
                          for i in range(self.timeline_list.count())],
             "events": self.event_log,
+            "frame_objects": self.desktop.export_frame_objects() if self.desktop else [],
             "virtual_files": [self.virtual_file_list.item(i).text() for i in range(self.virtual_file_list.count())],
             "audio": {
                 "tracks": [{"path": track["path"], "volume": self.audio_track_volumes[i],
@@ -1733,6 +1927,10 @@ class MaltaWindow(QMainWindow):
             self.virtual_file_list.clear()
             self.virtual_file_list.addItems(data.get("virtual_files", []))
             self.project_label.setText(self.project_name)
+            if self.desktop:
+                self.desktop.restore_frame_objects(data.get("frame_objects", []))
+                self._refresh_frame_object_list(
+                    len(self.desktop.frame_objects) - 1 if self.desktop.frame_objects else None)
             self.timeline_list.clear()
             for entry in data.get("timeline", []):
                 if isinstance(entry, dict):
