@@ -842,7 +842,8 @@ class MaltaWindow(QMainWindow):
             self.frame_preset = QComboBox()
             self.frame_preset.addItems(["Windows 7 Aero dialog", "Windows 10 notification", "Classic error dialog",
                                         "Blue system screen", "Terminal panel", "Warning banner",
-                                        "Progress window", "Information panel"])
+                                        "Progress window", "Information panel", "Security notice", "Critical alert",
+                                        "Loading panel", "Update complete", "Warning notification", "Progress complete"])
             preset_row = QHBoxLayout()
             preset_row.addWidget(self.frame_preset, 1)
             preset_row.addWidget(self.button("Создать из шаблона", self.create_frame_preset))
@@ -1188,7 +1189,9 @@ class MaltaWindow(QMainWindow):
 
     def reset_desktop(self):
         if self.desktop:
+            self.stop_timeline()
             self.desktop.reset()
+            self._refresh_frame_object_list()
             self.log("Virtual desktop reset")
         else:
             self.status.showMessage("Open the virtual desktop first")
@@ -1252,6 +1255,8 @@ class MaltaWindow(QMainWindow):
             self.stop_audio()
         if self.desktop:
             self.desktop.stop_effect_preview()
+            self.desktop.text_clip_timer.stop()
+            self.desktop.hide_text_clip()
             for frame_obj in list(self.timeline_frame_objects):
                 self._remove_timeline_frame_object(frame_obj)
         if hasattr(self, "timeline_play_status"):
@@ -1279,7 +1284,7 @@ class MaltaWindow(QMainWindow):
                 frame = data.get("frame", "Classic")
                 clip_duration = max(1, int(data.get("clip_duration", duration)))
                 style = {key: data[key] for key in ("font_family", "font_size", "text_color",
-                         "background_color", "border_color", "border_width") if key in data}
+                         "background_color", "border_color", "border_width", "padding", "radius", "alignment", "bold", "italic") if key in data}
                 QTimer.singleShot(delay * 1000, lambda t=clip_text, f=frame, d=clip_duration, st=style, r=row:
                                   self.desktop.show_text_clip(t, f, d, **st)
                                   if self.timeline_playing and self.timeline_list.currentRow() == r else None)
@@ -1546,6 +1551,12 @@ class MaltaWindow(QMainWindow):
             "Warning banner": ("WARNING\nSimulated virtual desktop alert", {"font_family":"Arial","font_size":18,"text_color":"#332600","background_color":"#f3d36a","border_color":"#9b6d00","border_width":3,"padding":14,"radius":0,"alignment":"center","bold":True}, [90,90,500,120]),
             "Progress window": ("Installing updates...\n\n[==============      ] 70%", {"font_family":"Segoe UI","font_size":14,"text_color":"#202020","background_color":"#f4f4f4","border_color":"#777777","border_width":1,"padding":18,"radius":2,"alignment":"left","bold":False}, [130,100,420,170]),
             "Information panel": ("Information\nThe simulated operation completed.", {"font_family":"Tahoma","font_size":12,"text_color":"#202020","background_color":"#f0f0f0","border_color":"#777777","border_width":1,"padding":16,"radius":0,"alignment":"left","bold":False}, [140,110,380,145]),
+            "Security notice": ("Malta Simulation\n\nThis is a contained demonstration.", {"font_family":"Segoe UI","font_size":13,"text_color":"#202020","background_color":"#f4f4f4","border_color":"#6b91ad","border_width":1,"padding":18,"radius":3,"alignment":"left","bold":False}, [150,110,390,150]),
+            "Critical alert": ("CRITICAL ALERT\n\nA simulated event requires attention.", {"font_family":"Tahoma","font_size":14,"text_color":"#ffffff","background_color":"#9e2525","border_color":"#651717","border_width":2,"padding":18,"radius":0,"alignment":"center","bold":True}, [120,100,430,160]),
+            "Loading panel": ("Please wait...\n\nLoading virtual components", {"font_family":"Segoe UI","font_size":14,"text_color":"#202020","background_color":"#f2f2f2","border_color":"#8a8a8a","border_width":1,"padding":18,"radius":2,"alignment":"left","bold":False}, [140,120,400,150]),
+            "Update complete": ("Updates completed\n\nThe virtual simulation is ready.", {"font_family":"Segoe UI","font_size":14,"text_color":"#ffffff","background_color":"#0078d7","border_color":"#005a9e","border_width":1,"padding":22,"radius":0,"alignment":"center","bold":False}, [130,100,440,170]),
+            "Warning notification": ("Warning\n\nA virtual desktop event has occurred.", {"font_family":"Segoe UI","font_size":13,"text_color":"#332600","background_color":"#fff1c2","border_color":"#c89b35","border_width":1,"padding":16,"radius":3,"alignment":"left","bold":True}, [170,70,370,125]),
+            "Progress complete": ("Operation complete\n\n[####################] 100%", {"font_family":"Consolas","font_size":13,"text_color":"#173b21","background_color":"#e9f6ec","border_color":"#6a9c75","border_width":1,"padding":16,"radius":2,"alignment":"left","bold":False}, [140,130,420,150]),
         }
         name=self.frame_preset.currentText()
         text,style,geometry=presets[name]
@@ -2105,12 +2116,20 @@ class MaltaWindow(QMainWindow):
         elif action == "New Project":
             name, ok = QInputDialog.getText(self, "New project", "Project name:", text="Untitled project")
             if ok and name.strip():
-                self._push_timeline_undo()
+                self.stop_timeline()
                 self.timeline_list.clear()
                 self._clear_audio_tracks()
                 self.virtual_file_list.clear()
-                self.project_name = name.strip()
+                self.event_log.clear()
+                if hasattr(self, "event_list"):
+                    self.event_list.clear()
+                if self.desktop:
+                    self.desktop.reset()
+                self._refresh_frame_object_list()
+                self.project_name = name.strip()[:120]
                 self.project_label.setText(self.project_name)
+                self.timeline_undo_stack = [[]]
+                self.timeline_redo_stack.clear()
                 self.status.showMessage("Created project: " + self.project_name)
         elif action == "Save Project":
             self.save_project()
@@ -2182,7 +2201,9 @@ class MaltaWindow(QMainWindow):
                 raise ValueError("Это не поддерживаемый проект Malta (.vlp).")
             self.project_name = str(data.get("project", "Imported project"))[:120]
             self.virtual_file_list.clear()
-            self.virtual_file_list.addItems(data.get("virtual_files", []))
+            saved_virtual_files = data.get("virtual_files", [])
+            if isinstance(saved_virtual_files, list):
+                self.virtual_file_list.addItems([str(entry)[:240] for entry in saved_virtual_files])
             self.project_label.setText(self.project_name)
             if self.desktop:
                 self.desktop.restore_frame_objects(data.get("frame_objects", []))
@@ -2209,7 +2230,11 @@ class MaltaWindow(QMainWindow):
                     self.timeline_list.addItem(item)
                 else:
                     self.timeline_list.addItem(str(entry))
-            self.event_log = data.get("events", [])
+            saved_events = data.get("events", [])
+            self.event_log = [str(entry) for entry in saved_events] if isinstance(saved_events, list) else []
+            if hasattr(self, "event_list"):
+                self.event_list.clear()
+                self.event_list.addItems(self.event_log)
             audio_data = data.get("audio", {})
             self._clear_audio_tracks()
             saved_tracks = audio_data.get("tracks", [])
