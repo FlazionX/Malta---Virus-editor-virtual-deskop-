@@ -1396,6 +1396,8 @@ class MaltaWindow(QMainWindow):
             "Dashboard": {"Главная", "Dashboard"},
             "Timeline": {"Конструктор", "Scenario", "Timeline"},
             "Scenario": {"Конструктор", "Scenario", "Timeline"},
+            "Visual Effects": {"Visual Effects", "Визуальные эффекты", "Эффекты"},
+            "Визуальные эффекты": {"Visual Effects", "Визуальные эффекты", "Эффекты"},
         }
         candidates = aliases.get(name, {name})
         for i in range(self.nav.count()):
