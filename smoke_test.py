@@ -4,7 +4,7 @@ import os
 import tempfile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 import main
 from main import MaltaWindow
 
@@ -40,7 +40,7 @@ assert window.timeline_list is not None, "Timeline was not created"
 assert window.pages["Dashboard"].scroll.widgetResizable(), "Dashboard page is not scrollable"
 assert window.pages["Learning"].scroll.widgetResizable(), "Learning page is not scrollable"
 assert window.pages["Timeline"].scroll.widgetResizable(), "Timeline page is not scrollable"
-assert window.pages["Dashboard"].findChild(type(window.pages["Dashboard"].findChild(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel))) is not None
+assert any(label.text() == "Добро пожаловать в Malta" for label in window.pages["Dashboard"].findChildren(QLabel)), "Russian dashboard intro is missing"
 
 # Language switching must preserve both translations and tool navigation.
 window.change_language("English")
