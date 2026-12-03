@@ -83,9 +83,17 @@ class FrameObject(QLabel):
         bw = max(0, min(12, int(d.get("border_width", 3))))
         padding = max(0, min(60, int(d.get("padding", 12))))
         outline = "2px dashed #2679bd" if self.selected else f"{bw}px solid {border}"
-        self.setFont(QFont(family, size, QFont.DemiBold))
-        self.setStyleSheet("QLabel { color:%s; background:%s; border:%s; padding:%dpx; }" %
-                           (fg, bg, outline, padding))
+        weight = QFont.Bold if d.get("bold", True) else QFont.Normal
+        font = QFont(family, size, weight)
+        font.setItalic(bool(d.get("italic", False)))
+        self.setFont(font)
+        alignment = d.get("alignment", "center")
+        align = {"left": Qt.AlignVCenter | Qt.AlignLeft,
+                 "right": Qt.AlignVCenter | Qt.AlignRight}.get(alignment, Qt.AlignCenter)
+        self.setAlignment(align)
+        radius = max(0, min(40, int(d.get("radius", 0))))
+        self.setStyleSheet("QLabel { color:%s; background:%s; border:%s; padding:%dpx; border-radius:%dpx; }" %
+                           (fg, bg, outline, padding, radius))
 
     def _edges_at(self, p):
         edges=set()
@@ -745,6 +753,17 @@ class MaltaWindow(QMainWindow):
             self.text_border_width.setRange(0, 12)
             self.text_border_width.setValue(3)
             self.text_border_width.setSuffix(" px")
+            self.frame_padding = QSpinBox()
+            self.frame_padding.setRange(0, 60)
+            self.frame_padding.setValue(12)
+            self.frame_radius = QSpinBox()
+            self.frame_radius.setRange(0, 40)
+            self.frame_radius.setSuffix(" px")
+            self.frame_alignment = QComboBox()
+            self.frame_alignment.addItems(["center", "left", "right"])
+            self.frame_bold = QCheckBox("Жирный")
+            self.frame_bold.setChecked(True)
+            self.frame_italic = QCheckBox("Курсив")
             self.text_color_button = self.button("Цвет текста", lambda: self.choose_text_color("text"))
             self.text_bg_button = self.button("Фон", lambda: self.choose_text_color("background"))
             self.text_border_button = self.button("Обводка", lambda: self.choose_text_color("border"))
@@ -756,6 +775,18 @@ class MaltaWindow(QMainWindow):
             border_row.addWidget(QLabel("Толщина рамки"))
             border_row.addWidget(self.text_border_width)
             page.body.addLayout(border_row)
+            detail_style = QHBoxLayout()
+            detail_style.addWidget(QLabel("Отступ"))
+            detail_style.addWidget(self.frame_padding)
+            detail_style.addWidget(QLabel("Скругление"))
+            detail_style.addWidget(self.frame_radius)
+            page.body.addLayout(detail_style)
+            detail_style2 = QHBoxLayout()
+            detail_style2.addWidget(QLabel("Выравнивание"))
+            detail_style2.addWidget(self.frame_alignment, 1)
+            detail_style2.addWidget(self.frame_bold)
+            detail_style2.addWidget(self.frame_italic)
+            page.body.addLayout(detail_style2)
             timing = QHBoxLayout()
             self.text_start = QSpinBox()
             self.text_start.setRange(0, 3600)
@@ -1401,6 +1432,11 @@ class MaltaWindow(QMainWindow):
         self.text_background=d.get("background_color","")
         self.text_border_color=d.get("border_color","")
         self.text_border_width.setValue(int(d.get("border_width",3)))
+        self.frame_padding.setValue(int(d.get("padding",12)))
+        self.frame_radius.setValue(int(d.get("radius",0)))
+        self.frame_alignment.setCurrentText(d.get("alignment","center"))
+        self.frame_bold.setChecked(bool(d.get("bold",True)))
+        self.frame_italic.setChecked(bool(d.get("italic",False)))
 
     def select_frame_from_list(self, row):
         if not self.desktop or row < 0 or row >= len(self.desktop.frame_objects): return
@@ -1486,6 +1522,11 @@ class MaltaWindow(QMainWindow):
             "background_color": self.text_background,
             "border_color": self.text_border_color,
             "border_width": self.text_border_width.value(),
+            "padding": self.frame_padding.value(),
+            "radius": self.frame_radius.value(),
+            "alignment": self.frame_alignment.currentText(),
+            "bold": self.frame_bold.isChecked(),
+            "italic": self.frame_italic.isChecked(),
         }
 
     def preview_text_clip(self):
