@@ -39,7 +39,8 @@ assert window.desktop is not None, "Virtual desktop was not created"
 assert window.timeline_list is not None, "Timeline was not created"
 assert window.pages["Dashboard"].scroll.widgetResizable(), "Dashboard page is not scrollable"
 assert window.pages["Learning"].scroll.widgetResizable(), "Learning page is not scrollable"
-assert window.pages["Timeline"].scroll.widgetResizable(), "Timeline page is not scrollable"
+assert window.pages["Scenario"].scroll.widgetResizable(), "Scenario builder page is not scrollable"
+assert window.timeline.isHidden(), "Legacy timeline panel should be hidden"
 assert any(label.text() == "Добро пожаловать в Malta" for label in window.pages["Dashboard"].findChildren(QLabel)), "Russian dashboard intro is missing"
 
 # Language switching must preserve both translations and tool navigation.
@@ -73,6 +74,18 @@ snapshot = window._timeline_snapshot()
 assert len(snapshot) == 1, "Frame event was not added"
 assert snapshot[0].get("frame_event") is True, "Frame event metadata was lost"
 assert snapshot[0].get("frame_style", {}).get("radius") == 3, "Frame style was not preserved"
+
+# The user-facing builder is a simple action-card list, not a visible timeline.
+assert window.select_tool("Scenario"), "Scenario builder navigation failed"
+window.add_scenario_card("Мем-уведомление", "Messages", 5)
+assert window.timeline_list.count() == 2, "Scenario card was not added"
+assert "Мем-уведомление" in window.timeline_list.item(1).text(), "Scenario card label missing"
+window.timeline_list.setCurrentRow(1)
+window.scenario_duration.setValue(9)
+window._apply_scenario_duration()
+assert (window.timeline_list.item(1).data(main.Qt.UserRole) or {}).get("duration") == 9, "Scenario duration editing failed"
+window.remove_timeline_event()
+assert window.timeline_list.count() == 1, "Scenario card removal failed"
 
 # Check timeline snapshot/undo/redo contracts.
 window.add_event("Smoke effect")
