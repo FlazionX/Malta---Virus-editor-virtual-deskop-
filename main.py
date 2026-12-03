@@ -4,13 +4,13 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PySide6.QtGui import QAction, QFont, QColor
+from PySide6.QtGui import QAction, QFont, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QHBoxLayout, QVBoxLayout, QGridLayout, QSplitter, QListWidget,
     QListWidgetItem, QStackedWidget, QLineEdit, QTextEdit, QComboBox,
     QCheckBox, QSlider, QToolButton, QMenu, QFileDialog, QMessageBox,
-    QStatusBar, QInputDialog, QSpinBox, QColorDialog, QFontComboBox, QScrollArea
+    QStatusBar, QInputDialog, QSpinBox, QColorDialog, QFontComboBox, QScrollArea, QKeySequenceEdit
 )
 
 APP_NAME = "Kran Generator"
@@ -687,20 +687,21 @@ class MaltaWindow(QMainWindow):
 
         self.pages = {}
         tools = [
-            ("Dashboard", "⌂", "Workspace overview and recent project activity."),
-            ("Процесс", "▣", "Изолированное виртуальное окружение внутри Malta."),
-            ("Messages", "▤", "Design simulated messages and dialog windows."),
-            ("Windows", "▢", "Create and preview virtual application windows."),
-            ("Mouse", "↖", "Configure mouse behaviour inside the virtual desktop."),
-            ("Keyboard", "⌨", "Configure virtual keys and shortcut behaviour."),
-            ("Taskbar & Start", "⊞", "Control simulated taskbar, Start menu and desktop items."),
-            ("Audio", "♫", "Импорт и воспроизведение собственных аудиодорожек."),
-            ("Visual Effects", "✧", "Add visual effects to the contained simulation."),
-            ("Scenario", "▣", "Собери сценарий из простых карточек действий."),
-            ("Learning", "?", "Guided lessons for building safe virtual simulations."),
-            ("Virtual Files", "▧", "Manage project-owned virtual files."),
-            ("Event Log", "≡", "Review actions performed in the virtual environment."),
-            ("Settings", "⚙", "Configure Malta workspace preferences."),
+            ("Dashboard", "🏠", "Workspace overview and recent project activity."),
+            ("Процесс", "🖥️", "Изолированное виртуальное окружение внутри Kran Generator."),
+            ("Messages", "💬", "Design simulated messages and dialog windows."),
+            ("Windows", "🪟", "Create and preview virtual application windows."),
+            ("Mouse", "🖱️", "Configure mouse behaviour inside the virtual desktop."),
+            ("Keyboard", "⌨️", "Configure virtual keys and shortcut behaviour."),
+            ("Taskbar & Start", "📌", "Control simulated taskbar, Start menu and desktop items."),
+            ("Audio", "🎵", "Импорт и воспроизведение собственных аудиодорожек."),
+            ("Visual Effects", "✨", "Add visual effects to the contained simulation."),
+            ("Scenario", "🎬", "Собери сценарий из простых карточек действий."),
+            ("Learning", "📚", "Guided lessons for building safe virtual simulations."),
+            ("Virtual Files", "📁", "Manage project-owned virtual files."),
+            ("Event Log", "📋", "Review actions performed in the virtual environment."),
+            ("Settings", "⚙️", "Configure Kran Generator workspace preferences."),
+            ("Emergency Stop", "🛑", "Остановка розыгрыша и очистка виртуальной сцены по локальной комбинации клавиш."),
         ]
         for name, glyph, desc in tools:
             self.add_page(name, glyph, desc)
@@ -716,6 +717,9 @@ class MaltaWindow(QMainWindow):
         self.timeline_playing = False
         self.timeline_remaining_ms = 0
         self.timeline_frame_objects = []
+        self.emergency_shortcut = QShortcut(QKeySequence("Ctrl+Shift+F12"), self)
+        self.emergency_shortcut.setContext(Qt.WindowShortcut)
+        self.emergency_shortcut.activated.connect(self.emergency_stop_simulation)
         root.addWidget(self.timeline)
         self.status = QStatusBar()
         self.status.showMessage("Ready  |  Virtual environment stopped")
@@ -1143,6 +1147,18 @@ class MaltaWindow(QMainWindow):
             page.body.addWidget(QLabel("Тема: классический светлый интерфейс"))
             page.body.addWidget(QLabel("Режим: изолированная виртуальная среда"))
             page.body.addWidget(self.button("Сбросить виртуальный рабочий стол", self.reset_desktop))
+        elif name == "Emergency Stop":
+            page.body.addWidget(QLabel("🛑  Быстрая остановка всех активных эффектов, звука и воспроизведения сценария."))
+            page.body.addWidget(QLabel("Комбинация работает только когда окно Kran Generator активно. Она не перехватывает клавиши в других программах и не меняет настройки Windows."))
+            page.body.addWidget(QLabel("Горячая клавиша остановки"))
+            self.emergency_key_edit = QKeySequenceEdit(QKeySequence("Ctrl+Shift+F12"))
+            self.emergency_key_edit.setToolTip("Комбинация действует только внутри окна Kran Generator")
+            page.body.addWidget(self.emergency_key_edit)
+            page.body.addWidget(self.button("Сохранить комбинацию", self.apply_emergency_shortcut))
+            page.body.addWidget(self.button("🛑  ОСТАНОВИТЬ РОЗЫГРЫШ СЕЙЧАС", self.emergency_stop_simulation))
+            self.emergency_key_label = QLabel("Текущая комбинация: Ctrl + Shift + F12")
+            page.body.addWidget(self.emergency_key_label)
+            page.body.addWidget(QLabel("После остановки виртуальная сцена очищается. Сам Kran Generator остаётся открытым."))
 
     def build_properties(self):
         panel = QFrame()
@@ -1398,6 +1414,8 @@ class MaltaWindow(QMainWindow):
             "Scenario": {"Конструктор", "Scenario", "Timeline"},
             "Visual Effects": {"Visual Effects", "Визуальные эффекты", "Эффекты"},
             "Визуальные эффекты": {"Visual Effects", "Визуальные эффекты", "Эффекты"},
+            "Emergency Stop": {"Emergency Stop", "Аварийное выключение"},
+            "Аварийное выключение": {"Emergency Stop", "Аварийное выключение"},
         }
         candidates = aliases.get(name, {name})
         for i in range(self.nav.count()):
@@ -1431,6 +1449,26 @@ class MaltaWindow(QMainWindow):
         if self.desktop:
             self.desktop.set_component(name, enabled)
         self.log(name + ": " + ("enabled" if enabled else "disabled"))
+
+    def apply_emergency_shortcut(self):
+        sequence = self.emergency_key_edit.keySequence()
+        if sequence.isEmpty():
+            QMessageBox.warning(self, "Горячая клавиша", "Выберите комбинацию клавиш.")
+            return
+        self.emergency_shortcut.setKey(sequence)
+        if hasattr(self, "emergency_key_label"):
+            self.emergency_key_label.setText("Текущая комбинация: " + sequence.toString(QKeySequence.PortableText))
+        self.log("Комбинация аварийной остановки изменена: " + sequence.toString(QKeySequence.PortableText))
+
+    def emergency_stop_simulation(self):
+        """Stop only the contained prank simulation; never affect the host desktop."""
+        self.stop_timeline()
+        if self.desktop:
+            self.desktop.reset()
+            if hasattr(self, "frame_object_list"):
+                self._refresh_frame_object_list()
+        self.status.showMessage("🛑 Розыгрыш остановлен. Виртуальная сцена очищена.", 8000)
+        self.log("Аварийная остановка: симуляция остановлена, виртуальная сцена сброшена")
 
     def reset_desktop(self):
         if self.desktop:
@@ -2294,11 +2332,11 @@ class MaltaWindow(QMainWindow):
     def change_language(self, language):
         russian = language == "Русский"
         ru = ["Главная", "Процесс", "Сообщения", "Окна", "Мышь", "Клавиатура",
-              "Панель задач и Пуск", "Audio", "Визуальные эффекты", "Конструктор",
-              "Обучение", "Файлы проекта", "Журнал событий", "Настройки"]
+              "Панель задач и Пуск", "Аудио", "Визуальные эффекты", "Конструктор",
+              "Обучение", "Файлы проекта", "Журнал событий", "Настройки", "Аварийное выключение"]
         en = ["Dashboard", "Process", "Messages", "Windows", "Mouse", "Keyboard",
               "Taskbar & Start", "Audio", "Visual Effects", "Scenario Builder",
-              "Learning", "Virtual Files", "Event Log", "Settings"]
+              "Learning", "Virtual Files", "Event Log", "Settings", "Emergency Stop"]
         descriptions_ru = [
             "Обзор рабочего пространства и недавних действий.",
             "Изолированное виртуальное окружение внутри Malta.",
@@ -2313,7 +2351,8 @@ class MaltaWindow(QMainWindow):
             "Уроки по созданию безопасных симуляций.",
             "Управление файлами проекта.",
             "Просмотр журнала действий.",
-            "Настройки Malta."
+            "Настройки Kran Generator.",
+            "Остановка розыгрыша локальной комбинацией клавиш."
         ]
         descriptions_en = [
             "Workspace overview and recent project activity.",
@@ -2329,7 +2368,8 @@ class MaltaWindow(QMainWindow):
             "Guided lessons for safe virtual simulations.",
             "Manage project-owned virtual files.",
             "Review actions performed in the virtual environment.",
-            "Configure Malta workspace preferences."
+            "Configure Kran Generator workspace preferences.",
+            "Stop the prank using an app-local keyboard shortcut."
         ]
         for index, label in enumerate(ru if russian else en):
             if index < self.nav.count():
@@ -2343,7 +2383,7 @@ class MaltaWindow(QMainWindow):
                         heading.setText(label)
                     if description:
                         description.setText((descriptions_ru if russian else descriptions_en)[index])
-        self.setWindowTitle("Malta — визуальный симулятор" if russian else "Malta")
+        self.setWindowTitle("Kran Generator — конструктор розыгрышей" if russian else "Kran Generator")
         self.status.showMessage("Язык интерфейса: Русский" if russian else "Interface language: English")
 
     def create_virtual_file(self):
@@ -2572,13 +2612,13 @@ class MaltaWindow(QMainWindow):
             #WindowButton, #CloseButton { background: transparent; border: none; color: #263746; }
             #WindowButton:hover { background: #c4d8e8; }
             #CloseButton:hover { background: #d9534f; color: white; }
-            #MenuBar { background: #f4f4f4; border-bottom: 1px solid #c8c8c8; }
+            #MenuBar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #ffffff, stop:1 #e9eef3); border-bottom: 1px solid #b8c7d4; }
             QToolButton { padding: 4px 8px; background: transparent; border: 1px solid transparent; }
             QToolButton:hover { background: #e4edf5; border: 1px solid #b8cbdc; }
             #Navigation { background: #f2f2f2; border: none; border-right: 1px solid #c5c5c5; padding: 5px; }
-            #Navigation::item { padding: 8px 5px; border: 1px solid transparent; }
-            #Navigation::item:selected { background: #dcebf7; border: 1px solid #9bbbd5; color: #153f61; }
-            #Navigation::item:hover { background: #e8f0f6; }
+            #Navigation::item { padding: 9px 7px; border: 1px solid transparent; min-height: 24px; }
+            #Navigation::item:selected { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #d7eafa, stop:1 #edf6fc); border: 1px solid #8fb5d3; color: #153f61; }
+            #Navigation::item:hover { background: #e3eff8; border: 1px solid #c3d8e8; }
             #PropertiesPanel, #TimelinePanel { background: #f2f2f2; border-left: 1px solid #c5c5c5; }
             #TimelinePanel { border-left: none; border-top: 1px solid #c5c5c5; }
             #PanelHeading, #PageHeading { font-size: 11pt; font-weight: 600; color: #263f55; }
