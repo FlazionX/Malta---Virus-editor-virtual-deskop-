@@ -1283,6 +1283,8 @@ class MaltaWindow(QMainWindow):
             "Process": {"Процесс", "Process"},
             "Главная": {"Главная", "Dashboard"},
             "Dashboard": {"Главная", "Dashboard"},
+            "Timeline": {"Конструктор", "Scenario", "Timeline"},
+            "Scenario": {"Конструктор", "Scenario", "Timeline"},
         }
         candidates = aliases.get(name, {name})
         for i in range(self.nav.count()):
@@ -1404,10 +1406,27 @@ class MaltaWindow(QMainWindow):
         if not self.desktop:
             self.select_tool("Процесс")
         if track == "Effects":
-            self.desktop.preview_effect(name, duration, int(data.get("intensity", 55)),
+            effect_aliases = {
+                "Имитация экрана блокировки": "Desktop Warning",
+                "Синий экран — симуляция": "Windows 10 Blue Screen (2015)",
+                "Глитч-эффект": "Pixel Corruption",
+                "Мерцание экрана": "Screen Flicker",
+                "Имитация обновления": "Windows Update Screen (simulation)",
+                "Скрыть эффект / очистить сцену": "Color Inversion",
+            }
+            effect_name = effect_aliases.get(name, name)
+            self.desktop.preview_effect(effect_name, duration, int(data.get("intensity", 55)),
                                         data.get("color", "#397eae"), data.get("animation", "Pulse"))
         elif track == "Messages":
-            if data.get("text_clip"):
+            if name in ("Окно-предупреждение", "Системное сообщение", "Мем-уведомление"):
+                messages = {
+                    "Окно-предупреждение": ("Внимание", "Это демонстрационное предупреждение внутри Malta.", "Warning"),
+                    "Системное сообщение": ("Системное сообщение", "Виртуальная система работает в режиме симуляции.", "Information"),
+                    "Мем-уведомление": ("ВАС ЗАМЕТИЛИ", "Это мем-уведомление. Оно существует только в виртуальной сцене.", "Information"),
+                }
+                title, message, kind = messages[name]
+                self.desktop.show_simulated_message(title, message, kind)
+            elif data.get("text_clip"):
                 delay = max(0, int(data.get("start_time", 0)))
                 clip_text = data.get("text", name)
                 frame = data.get("frame", "Classic")
@@ -1420,9 +1439,15 @@ class MaltaWindow(QMainWindow):
             else:
                 self.desktop.show_simulated_message(name, "Событие из таймлайна Malta", "Information")
         elif track == "Frames":
+            if name == "Окно загрузки":
+                frame_text = "Подготовка виртуальной симуляции...\nПожалуйста, подождите"
+            elif name == "Терминал — декорация":
+                frame_text = "Malta Virtual Console\n> Simulation started\n> No host system changes"
+            else:
+                frame_text = data.get("frame_text", name)
             geometry = data.get("frame_geometry", [80, 80, 340, 120])
             style = data.get("frame_style", {})
-            frame_text = data.get("frame_text", name)
+            frame_text = locals().get("frame_text", data.get("frame_text", name))
             frame_obj = self.desktop.add_frame_object(frame_text, style, geometry)
             self.timeline_frame_objects.append(frame_obj)
             QTimer.singleShot(duration * 1000, lambda obj=frame_obj:
@@ -2155,10 +2180,10 @@ class MaltaWindow(QMainWindow):
     def change_language(self, language):
         russian = language == "Русский"
         ru = ["Главная", "Процесс", "Сообщения", "Окна", "Мышь", "Клавиатура",
-              "Панель задач и Пуск", "Audio", "Визуальные эффекты", "Таймлайн",
+              "Панель задач и Пуск", "Audio", "Визуальные эффекты", "Конструктор",
               "Обучение", "Файлы проекта", "Журнал событий", "Настройки"]
         en = ["Dashboard", "Process", "Messages", "Windows", "Mouse", "Keyboard",
-              "Taskbar & Start", "Audio", "Visual Effects", "Timeline",
+              "Taskbar & Start", "Audio", "Visual Effects", "Scenario Builder",
               "Learning", "Virtual Files", "Event Log", "Settings"]
         descriptions_ru = [
             "Обзор рабочего пространства и недавних действий.",
@@ -2170,7 +2195,7 @@ class MaltaWindow(QMainWindow):
             "Управление виртуальной панелью задач и меню Пуск.",
             "Импорт и воспроизведение собственных аудиодорожек.",
             "Добавление визуальных эффектов в симуляцию.",
-            "Монтаж событий, дорожек и длительности.",
+            "Сборка сценария из карточек действий без дорожек.",
             "Уроки по созданию безопасных симуляций.",
             "Управление файлами проекта.",
             "Просмотр журнала действий.",
